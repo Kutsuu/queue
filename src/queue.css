@@ -215,8 +215,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .q-workspace-item > strong { grid-area: title; min-width: 0; color: #e8ecf0; font: 600 13px var(--q-font); overflow-wrap: anywhere; }
 .q-workspace-meta > span { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: 5px; color: #9aa5b1; overflow-wrap: anywhere; }
 .q-member-list { display: grid; }
-.q-member-row { display: grid; width: 100%; min-height: 48px; grid-template-columns: minmax(0, max-content) 8px minmax(0, 1fr); align-items: center; gap: 8px; border-bottom: 1px solid #222a33; }
-.q-member-row > strong { min-width: 0; max-width: min(340px, 46vw); color: #e2e7ec; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.q-member-row { display: grid; width: 100%; min-width: 0; min-height: 48px; grid-template-columns: minmax(0, max-content) 8px minmax(0, 1fr); align-items: center; gap: 8px; border-bottom: 1px solid #222a33; }
+.q-member-identity { display: flex; min-width: 0; max-width: min(340px, 55vw); align-items: center; gap: 8px; }
+.q-member-row > .q-member-identity > strong { min-width: 0; max-width: 100%; color: #e2e7ec; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .q-member-status-dot { width: 8px; height: 8px; border-radius: 50%; background: #707983; }
 .q-member-status-dot.is-online { background: #55cf7a; box-shadow: 0 0 8px #55cf7a55; }
 .q-member-status-dot.is-recent { background: #e5b84c; }
@@ -228,14 +229,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .q-account-identity > div { display: grid; min-width: 0; gap: 4px; }
 .q-account-identity strong { color: #e8edf2; font-size: 13px; }
 .q-account-identity small { color: #87929e; font-size: 11px; overflow-wrap: anywhere; }
-.q-profile-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, .7fr); gap: 12px; }
+.q-profile-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .q-profile-fields label { display: grid; min-width: 0; gap: 6px; color: #a6b0bb; font-size: 11px; }
 .q-profile-fields input:not([type=color]) { min-height: 36px; padding: 0 9px; border: 1px solid #333c47; border-radius: 3px; background: #0c1015; color: #e7ebef; font-size: 13px; }
-.q-member-color { align-content: start; color: #a6b0bb; font-size: 11px; }
-.q-profile-fields .q-member-color { display: grid; align-items: start; gap: 6px; }
-.q-color-control { display: inline-flex; min-height: 36px; align-items: center; gap: 9px; }
-.q-color-control input { width: 40px; height: 32px; padding: 2px; border: 1px solid #3b4550; border-radius: 3px; background: #10151b; cursor: pointer; }
-.q-color-control code { color: #c5ccd4; font: 11px var(--q-mono); }
 .q-account-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid #252d36; }
 .q-account-panel { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 28px; padding: 12px 0; border-top: 1px solid var(--q-line); }
 .q-bug-report { display: grid; max-width: 700px; gap: 11px; margin-top: 11px; padding: 14px; border: 1px solid #29323c; border-radius: 4px; background: #10151b; }
@@ -244,14 +240,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .q-bug-report textarea::placeholder { color: #66717d; }
 .q-bug-report-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .q-bug-report-footer > span { color: #7f8a96; font: 10px var(--q-mono); }
-.q-wake-lock-warning { position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); left: max(12px, env(safe-area-inset-left)); color: #8f969e; font-size: 12px; text-align: center; }
+.q-wake-lock-warning { position: fixed; z-index: 31; right: max(12px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); left: max(12px, env(safe-area-inset-left)); width: max-content; max-width: calc(100vw - 24px); margin-inline: auto; padding: 7px 10px; border: 1px solid #414a54; border-radius: 4px; background: #11171deF; color: #aeb8c3; font-size: 11px; line-height: 1.4; text-align: center; }
 .q-account-panel > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .q-account-panel > div > div { display: grid; min-width: 0; gap: 4px; }
 .q-account-panel strong { overflow-wrap: anywhere; font-size: 12px; }
 .q-account-panel small { overflow-wrap: anywhere; color: #88939f; font-size: 11px; }
 .q-account-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border: 1px solid #47515d; border-radius: 3px; color: #eff2f5; font: 11px var(--q-mono); }
-.q-member-color { display: inline-flex; align-items: center; gap: 8px; color: #a6b0bb; font-size: 11px; white-space: nowrap; }
-.q-member-color input { width: 34px; height: 30px; padding: 2px; border: 1px solid #3b4550; border-radius: 3px; background: #10151b; cursor: pointer; }
 
 .q-auth-screen { display: grid; min-height: 100svh; min-height: 100dvh; place-items: center; padding: max(20px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom)); background: #090b0e; }
 .q-auth-card { width: min(410px, 100%); padding: 26px; border: 1px solid #2b333d; border-radius: 5px; background: #101318; }
@@ -356,7 +350,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .q-workspace-item { gap: 7px; padding-inline: 6px; }
   .q-workspace-meta { gap: 5px 10px; }
   .q-member-row { min-height: 48px; gap: 7px; }
-  .q-member-row > strong { max-width: min(42vw, 260px); }
   .q-profile-fields { grid-template-columns: minmax(0, 1fr); }
   .q-account-settings { padding: 12px; }
   .q-account-actions { justify-content: stretch; }
@@ -486,4 +479,28 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 
 @media (prefers-reduced-motion: reduce) {
   .q-chat-message.is-important::before, .q-chat-message.is-important::after { animation: none; }
+}
+
+.q-workspace-row { display: grid; grid-template-columns: minmax(0, 1fr) 36px; align-items: stretch; border-bottom: 1px solid #252d36; }
+.q-workspace-row.is-selected { background: #151a20; box-shadow: inset 3px 0 var(--q-red); }
+.q-workspace-item { width: 100%; border-bottom: 0; }
+.q-workspace-item.is-selected { background: transparent; box-shadow: none; }
+.q-event-delete { align-self: center; justify-self: center; }
+.q-admin-badge { flex: 0 0 auto; padding: 3px 6px; border: 1px solid #465535; border-radius: 3px; color: #c4f36a; font: 10px var(--q-mono); }
+.q-app-version { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: #a7b1bc; font-size: 12px; }
+.q-app-version code { padding: 3px 6px; border: 1px solid #333d48; border-radius: 3px; color: #e5eaf0; font: 11px var(--q-mono); }
+.q-admin-action { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 10px; padding: 13px; border: 1px solid #303b47; border-radius: 3px; background: #11171d; }
+.q-admin-action > div { min-width: 0; }
+.q-admin-action strong { color: #e5eaf0; font-size: 13px; }
+.q-admin-action p { margin: 5px 0 0; color: #9aa5b1; font-size: 11px; line-height: 1.45; }
+.q-button--danger { min-height: 36px; flex: 0 0 auto; border: 1px solid #70413e; border-radius: 3px; background: #2b1919; color: #f0b1aa; }
+.q-button--danger:hover:not(:disabled) { background: #3a2020; }
+
+@media (max-width: 640px) {
+  .q-admin-action { align-items: stretch; flex-direction: column; }
+  .q-admin-action .q-button { justify-content: center; }
+  .q-member-row { grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr); gap: 6px; }
+  .q-member-identity { max-width: 100%; gap: 6px; }
+  .q-member-row > .q-member-identity > strong { font-size: 12px; }
+  .q-member-presence { font-size: 10px; }
 }

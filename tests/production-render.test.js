@@ -53,11 +53,16 @@ test('Timer and Settings render their new states without throwing', () => {
 
   const settingsMarkup = renderToStaticMarkup(createElement(SettingsPage, {
     events: [], selectedEventId: '', member: { uid: 'member-1', fullName: 'Test Member', email: 'test@example.test' },
-    directoryMembers: [{ uid: 'member-1', fullName: 'Test Member' }], directoryError: '', networkOnline: true,
+    directoryMembers: [
+      { uid: 'member-1', fullName: 'Test Member' },
+      { uid: 'admin-1', fullName: 'Long Admin Display Name', admin: true },
+    ], directoryError: '', networkOnline: true,
     bugReportBusy: false, onSelectEvent: () => {}, onCreateEvent: () => {}, onSignOut: () => {},
     onSaveProfile: async () => true, onSendBugReport: async () => true,
   }))
   assert.match(settingsMarkup, /Viimane aktiivsus teadmata/)
+  assert.match(settingsMarkup, /class="q-member-identity"><strong>Test Member<\/strong><\/div><span class="q-member-status-dot/)
+  assert.match(settingsMarkup, /class="q-member-identity"><strong>Long Admin Display Name<\/strong><span class="q-admin-badge">Admin<\/span><\/div><span class="q-member-status-dot/)
   assert.match(settingsMarkup, /q-bug-report-body/)
 })
 

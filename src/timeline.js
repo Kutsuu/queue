@@ -179,6 +179,9 @@ export function deriveTimeline(event, items = [], nowMs = Date.now()) {
   let positionMs = state.positionMs + elapsedMs
   let status = state.status
   let index = savedIndex
+  if (index < 0 && state.status === 'scheduled' && state.positionMs === 0) {
+    index = starts.findIndex(segment => positionMs < segment.end * 1000)
+  }
 
   if (state.autoContinue && savedIndex >= 0) {
     const finalEndMs = (starts.at(-1)?.end || 0) * 1000

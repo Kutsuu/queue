@@ -12,6 +12,7 @@ import {
 const DEPARTMENT_LABELS = { ALL: 'KÕIK', HELI: 'HELI', VALGUS: 'VALGUS', VIDEO: 'VIDEO', MUU: 'MUU' }
 const DEFAULT_COLORS = ['#7645ff', '#bd5c41', '#e58f98', '#176c68', '#e000d0', '#4a8d22', '#00a8bd', '#357de0']
 const CUE_GAP_PX = 2
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'
 
 function readStoredNumber(key, fallback, min, max) {
   try {
@@ -177,15 +178,24 @@ export function ProductionView({
   onSkipBack, onSkipForward, onTogglePlay, onToggleAutoContinue, onJumpSelected, busy, clockWarning, networkOnline,
 }) {
   const isHost = mode === 'host'
-  const current = items[timeline.currentIndex] || null
+  const timelineItem = items[timeline.currentIndex] || null
+  const currentIndex = isSceneChangeItem(timelineItem)
+    ? (() => {
+      const nextPerformance = items.findIndex((item, index) => index > timeline.currentIndex && !isSceneChangeItem(item))
+      if (nextPerformance >= 0) return nextPerformance
+      for (let index = timeline.currentIndex - 1; index >= 0; index -= 1) if (!isSceneChangeItem(items[index])) return index
+      return -1
+    })()
+    : timeline.currentIndex
+  const current = items[currentIndex] || null
   const currentNotes = current && !isSceneChangeItem(current)
     ? (notesByItem[current.id] || []).filter(note => note.department === 'ALL' || noteFilters.includes(note.department))
     : []
-  const nextShows = timeline.currentIndex >= 0
-    ? items.slice(timeline.currentIndex + 1).filter(item => !isSceneChangeItem(item))
+  const nextShows = currentIndex >= 0
+    ? items.slice(currentIndex + 1).filter(item => !isSceneChangeItem(item))
     : items.filter(item => !isSceneChangeItem(item))
   const currentPerformanceNumber = current && !isSceneChangeItem(current)
-    ? items.slice(0, timeline.currentIndex + 1).filter(item => !isSceneChangeItem(item)).length
+    ? items.slice(0, currentIndex + 1).filter(item => !isSceneChangeItem(item)).length
     : null
   const driftValue = calculateDrift(event, timeline, serverNow)
   const drift = driftValue === null ? null : formatSignedOffset(driftValue)
@@ -251,7 +261,7 @@ export function ProductionView({
               {!!currentNotes.length && <NotePanel notes={currentNotes}/>}
             </div>
             {isHost && drift !== null && <div className={`q-drift ${drift.startsWith('−') ? 'is-ahead' : drift.startsWith('+') ? 'is-late' : ''}`} aria-label="Graafikust kõrvalekalle">{drift}</div>}
-          </> : <div className="q-stage-copy q-stage-copy--empty"><h1>{items.length ? 'Vali esimene esinemine' : 'Lisa esinemised Edit režiimis'}</h1></div>}
+          </> : null}
         </div>
         {clockWarning && isHost && <div className="q-clock-warning" role="status" title={clockWarning}>Kella sünkroonimine vajab seadistamist</div>}
         {isHost && <div className="q-host-controls">
@@ -271,8 +281,8 @@ export function ProductionView({
           const index = items.findIndex(row => row.id === item.id)
           const number = items.slice(0, index + 1).filter(row => !isSceneChangeItem(row)).length
           const notes = (notesByItem[item.id] || []).filter(note => note.department === 'ALL' || noteFilters.includes(note.department))
-          const isCurrent = index === timeline.currentIndex
-          const isPast = timeline.currentIndex >= 0 && index < timeline.currentIndex
+          const isCurrent = index === currentIndex
+          const isPast = currentIndex >= 0 && index < currentIndex
           return <article key={item.id} className={`q-queue-row ${isHost && selectedId === item.id ? 'is-selected' : ''} ${isCurrent ? 'is-current' : ''} ${isPast ? 'is-past' : ''}`} style={{ '--cue-color': item.color || DEFAULT_COLORS[index % DEFAULT_COLORS.length] }}>
             <button className="q-queue-select" onClick={() => isHost && onSelect(item.id)} disabled={!isHost} aria-label={`Vali ${item.title}`} aria-pressed={isHost && selectedId === item.id}>
               <span className="q-queue-number">{String(number).padStart(2, '0')}</span>
@@ -302,59 +312,14 @@ export function CountdownView({ items, timeline, offline, onExit }) {
   const timerClass = remaining === 0 ? 'is-ended' : remaining <= 30 ? 'is-warning' : ''
   const displayTime = formatTimer(remaining)
   const onExitRef = useRef(onExit)
-  const wakeLockRef = useRef(null)
-  const [wakeLockUnavailable, setWakeLockUnavailable] = useState(false)
   onExitRef.current = onExit
   useEffect(() => {
     const handleKey = event => { if (event.key === 'Escape') onExitRef.current() }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
   }, [])
-  useEffect(() => {
-    let active = true
-    let requesting = false
-    const requestWakeLock = async () => {
-      if (!active || document.visibilityState !== 'visible' || requesting) return
-      if (!('wakeLock' in navigator) || typeof navigator.wakeLock?.request !== 'function') {
-        setWakeLockUnavailable(true)
-        return
-      }
-      if (wakeLockRef.current && !wakeLockRef.current.released) return
-      requesting = true
-      try {
-        const sentinel = await navigator.wakeLock.request('screen')
-        if (!active) {
-          await sentinel.release()
-          return
-        }
-        wakeLockRef.current = sentinel
-        setWakeLockUnavailable(false)
-        sentinel.addEventListener('release', () => {
-          if (wakeLockRef.current === sentinel) wakeLockRef.current = null
-          if (active && document.visibilityState === 'visible') setWakeLockUnavailable(true)
-        }, { once: true })
-      } catch {
-        if (active) setWakeLockUnavailable(true)
-      } finally {
-        requesting = false
-      }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void requestWakeLock()
-    }
-    void requestWakeLock()
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => {
-      active = false
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      const sentinel = wakeLockRef.current
-      wakeLockRef.current = null
-      if (sentinel && !sentinel.released) void sentinel.release().catch(() => {})
-    }
-  }, [])
   return <main className="q-countdown-screen">
     {offline && <div className="q-offline-alert" role="alert">Internetiühendus katkes. Taimer töötab seni kohaliku ajastuse järgi.</div>}
-    {wakeLockUnavailable && <div className="q-wake-lock-warning" role="status">See brauser ei luba ekraani ärkvel hoida.</div>}
     <output className={`q-countdown-time ${timerClass} ${current && isSceneChangeItem(current) ? 'is-transition' : ''}`} role="timer" aria-live="off" aria-label={current && isSceneChangeItem(current) ? 'Lava vahetus' : `Aega esinemise lõpuni ${displayTime}`}>{displayTime}</output>
     <div className="q-countdown-controls"><FullscreenButton/><button className="q-fullscreen-button" type="button" onClick={onExit} aria-label="Välju taimerist" title="Välju taimerist"><X size={17}/></button></div>
   </main>
@@ -586,26 +551,23 @@ function EventSettingsEditor({ event, onSave }) {
   </div><button className="q-button q-button--quiet" disabled={!event || !dirty || saving} onClick={async () => { setSaving(true); try { if (await onSave(value)) setDraft(value) } finally { setSaving(false) } }}><Save size={15}/>{saving ? 'Salvestan…' : 'Salvesta'}</button></section>
 }
 
-export function SettingsPage({ events, selectedEventId, member, directoryMembers, directoryError, networkOnline, bugReportBusy, onSelectEvent, onCreateEvent, onSignOut, onSaveProfile, onSendBugReport }) {
+export function SettingsPage({ events, selectedEventId, member, isAdmin = false, directoryMembers, directoryError, networkOnline, bugReportBusy, logoutBusy = false, deletingEventId = '', onSelectEvent, onCreateEvent, onDeleteEvent, onLogoutOtherUsers, onSignOut, onSaveProfile, onSendBugReport }) {
   const [fullName, setFullName] = useState(member?.fullName || '')
-  const [color, setColor] = useState(isValidColor(member?.color) ? member.color : DEFAULT_MEMBER_COLOR)
   const [bugReport, setBugReport] = useState('')
   const [bugReportSent, setBugReportSent] = useState(false)
   const [savingProfile, setSavingProfile] = useState(false)
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     setFullName(member?.fullName || '')
-    setColor(isValidColor(member?.color) ? member.color : DEFAULT_MEMBER_COLOR)
-  }, [member?.fullName, member?.color])
+  }, [member?.fullName])
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(interval)
   }, [])
-  const currentColor = isValidColor(member?.color) ? member.color : DEFAULT_MEMBER_COLOR
-  const profileChanged = fullName.trim() !== (member?.fullName || '') || color !== currentColor
+  const profileChanged = fullName.trim() !== (member?.fullName || '')
   const sorted = [...events].sort((a, b) => (timestampToMillis(a.startAt) ?? getStartMillis(a) ?? 0) - (timestampToMillis(b.startAt) ?? getStartMillis(b) ?? 0))
   const roster = new Map(directoryMembers.map(person => [person.uid, person]))
-  if (member?.uid && !roster.has(member.uid)) roster.set(member.uid, { uid: member.uid, fullName: member.fullName })
+  if (member?.uid && !roster.has(member.uid)) roster.set(member.uid, { uid: member.uid, fullName: member.fullName, admin: member.admin === true })
   const sortedMembers = [...roster.values()].sort((a, b) => String(a.fullName || '').localeCompare(String(b.fullName || ''), 'et'))
   const submitBugReport = async event => {
     event.preventDefault()
@@ -620,21 +582,22 @@ export function SettingsPage({ events, selectedEventId, member, directoryMembers
   return <section className="q-settings-page">
     <div className="q-settings-page-head"><h1>Sätted</h1></div>
     <section className="q-settings-section">
-      <header className="q-settings-section-head"><h2>Sündmused</h2><button className="q-button q-button--primary" onClick={onCreateEvent}><Plus size={16}/>Loo üritus</button></header>
+      <header className="q-settings-section-head"><h2>Sündmused</h2>{isAdmin && <button className="q-button q-button--primary" onClick={onCreateEvent}><Plus size={16}/>Loo üritus</button>}</header>
       <div className="q-workspace-list">
-        {sorted.map(event => <button
-          key={event.id}
-          className={`q-workspace-item ${selectedEventId === event.id ? 'is-selected' : ''}`}
-          onClick={() => onSelectEvent(event.id)}
-        >
-          <strong>{event.title}</strong>
-          <span className="q-workspace-meta">
-            <span><CalendarDays size={14}/>{formatEventDate(event)}</span>
-            {event.venue && <span><MapPin size={14}/>{event.venue}</span>}
-            <span><Clock3 size={14}/>{formatEventStart(event)}</span>
-          </span>
-        </button>)}
-        {!events.length && <p className="q-empty">Üritusi pole. Loo esimene sündmus.</p>}
+        {sorted.map(event => <div key={event.id} className={`q-workspace-row ${selectedEventId === event.id ? 'is-selected' : ''}`}>
+          <button className={`q-workspace-item ${selectedEventId === event.id ? 'is-selected' : ''}`} onClick={() => onSelectEvent(event.id)}>
+            <strong>{event.title}</strong>
+            <span className="q-workspace-meta">
+              <span><CalendarDays size={14}/>{formatEventDate(event)}</span>
+              {event.venue && <span><MapPin size={14}/>{event.venue}</span>}
+              <span><Clock3 size={14}/>{formatEventStart(event)}</span>
+            </span>
+          </button>
+          {isAdmin && <button className="q-icon-button q-icon-button--danger q-event-delete" type="button" title={`Kustuta ${event.title}`} aria-label={`Kustuta ${event.title}`} disabled={Boolean(deletingEventId)} onClick={() => {
+            if (window.confirm(`Kustuta „${event.title}” koos järjekorra, märkmete ja vestlusega? Seda ei saa tagasi võtta.`)) onDeleteEvent?.(event)
+          }}>{deletingEventId === event.id ? '…' : <Trash2 size={16}/>}</button>}
+        </div>)}
+        {!events.length && <p className="q-empty">Üritusi pole.</p>}
       </div>
     </section>
     <section className="q-settings-section">
@@ -643,7 +606,10 @@ export function SettingsPage({ events, selectedEventId, member, directoryMembers
       <div className="q-member-list">{sortedMembers.map(person => {
         const presence = getMemberPresence(person, now)
         return <article className="q-member-row" key={person.uid}>
-          <strong>{person.fullName || 'Nimetu liige'}</strong>
+          <div className="q-member-identity">
+            <strong>{person.fullName || 'Nimetu liige'}</strong>
+            {person.admin === true && <span className="q-admin-badge">Admin</span>}
+          </div>
           <span className={`q-member-status-dot is-${presence.state}`} aria-hidden="true"/>
           <span className={`q-member-presence is-${presence.state}`}>{presence.label}</span>
         </article>
@@ -652,13 +618,16 @@ export function SettingsPage({ events, selectedEventId, member, directoryMembers
     <section className="q-settings-section">
       <header className="q-settings-section-head"><h2>Konto</h2></header>
       <div className="q-account-settings">
-        <div className="q-account-identity"><span className="q-account-avatar" style={{ color }}>{initials(fullName)}</span><div><strong>{member?.fullName}</strong><small>{member?.email}</small></div></div>
+        <div className="q-account-identity"><span className="q-account-avatar" style={{ color: DEFAULT_MEMBER_COLOR }}>{initials(fullName)}</span><div><strong>{member?.fullName}</strong><small>{member?.email}</small></div></div>
         <div className="q-profile-fields">
           <label>Nimi<input value={fullName} onChange={event => setFullName(event.target.value)} maxLength={120} autoComplete="name"/></label>
-          <label className="q-member-color"><span>Vestluse värv</span><span className="q-color-control"><input type="color" value={color} onChange={event => setColor(event.target.value)} aria-label="Vestluse värv"/><code>{color.toUpperCase()}</code></span></label>
         </div>
-        <div className="q-account-actions"><button className="q-button q-button--quiet" onClick={onSignOut}><LogOut size={15}/>Logi välja</button><button className="q-button q-button--primary" disabled={!profileChanged || !isValidFullName(fullName) || fullName.trim().length > 120 || savingProfile} onClick={async () => { setSavingProfile(true); try { await onSaveProfile({ fullName, color }) } finally { setSavingProfile(false) } }}>{savingProfile ? 'Salvestan…' : 'Salvesta'}</button></div>
+        <div className="q-account-actions"><button className="q-button q-button--quiet" onClick={onSignOut}><LogOut size={15}/>Logi välja</button><button className="q-button q-button--primary" disabled={!profileChanged || !isValidFullName(fullName) || fullName.trim().length > 120 || savingProfile} onClick={async () => { setSavingProfile(true); try { await onSaveProfile({ fullName }) } finally { setSavingProfile(false) } }}>{savingProfile ? 'Salvestan…' : 'Salvesta'}</button></div>
       </div>
+    </section>
+    <section className="q-settings-section">
+      <header className="q-settings-section-head"><h2>Rakendus</h2></header>
+      <p className="q-app-version">Queue <code>v{APP_VERSION}</code></p>
     </section>
     <section className="q-settings-section">
       <header className="q-settings-section-head"><h2>Bug report</h2></header>
@@ -669,6 +638,14 @@ export function SettingsPage({ events, selectedEventId, member, directoryMembers
         {bugReportSent && <p className="q-success" role="status">Bug report saadetud.</p>}
       </form>
     </section>
+    {isAdmin && <section className="q-settings-section q-admin-section">
+      <header className="q-settings-section-head"><h2>Admin</h2></header>
+      <div className="q-admin-action">
+        <div><strong>Logi teised välja</strong><p>Logib teised kasutajad Queue’st välja. Sinu konto jääb sisse; ühenduseta seadmed rakendavad käsu järgmisel ühendusel.</p></div>
+        <button className="q-button q-button--danger" type="button" disabled={!networkOnline || logoutBusy} onClick={onLogoutOtherUsers}><LogOut size={15}/>{logoutBusy ? 'Saadan käsku…' : 'Logi kõik teised välja'}</button>
+      </div>
+      {!networkOnline && <p className="q-alert" role="status">Käsu saatmiseks on vaja internetiühendust.</p>}
+    </section>}
   </section>
 }
 
@@ -679,10 +656,19 @@ function getMemberPresence(member, now) {
   if (age <= 3 * 60_000) return { state: 'online', label: 'Võrgus' }
   if (age <= 24 * 60 * 60_000) {
     const minutes = Math.max(1, Math.floor(age / 60_000))
-    const label = minutes < 60 ? `${minutes} min tagasi` : `${Math.floor(minutes / 60)} h tagasi`
+    const hours = Math.max(1, Math.floor(age / 3_600_000))
+    const label = age < 60 * 60_000
+      ? `${minutes} ${minutes === 1 ? 'minut' : 'minutit'} tagasi`
+      : `${hours} ${hours === 1 ? 'tund' : 'tundi'} tagasi`
     return { state: 'recent', label: `Viimati võrgus ${label}` }
   }
-  const formatted = new Intl.DateTimeFormat('et-EE', { dateStyle: 'medium', timeStyle: 'short', timeZone: EVENT_TIME_ZONE }).format(new Date(lastSeen))
+  const formatParts = milliseconds => new Intl.DateTimeFormat('et-EE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: EVENT_TIME_ZONE }).formatToParts(new Date(milliseconds))
+  const lastParts = formatParts(lastSeen)
+  const currentParts = formatParts(now)
+  const part = (parts, type) => parts.find(value => value.type === type)?.value || ''
+  const month = part(lastParts, 'month').replace(/\.$/, '')
+  const year = part(lastParts, 'year') !== part(currentParts, 'year') ? ` ${part(lastParts, 'year')}` : ''
+  const formatted = `${part(lastParts, 'day')}. ${month}.${year}`
   return { state: 'offline', label: `Viimati võrgus ${formatted}` }
 }
 
@@ -759,7 +745,7 @@ function ChatPanel({ eventId, messages, messagesReady, directoryMembers, current
   }
   return <div className="q-chat">{error && <p className="q-chat-error" role="alert">{error}</p>}<div className="q-chat-feed" ref={feedRef} aria-live="polite">
     {messages.map(message => <article key={message.id} className={`q-chat-message ${arrivingIds.has(message.id) ? 'is-new' : ''} ${message.important === true ? 'is-important' : ''}`}>
-      <div className="q-chat-meta"><strong style={{ color: isValidColor(message.authorColor) ? message.authorColor : DEFAULT_MEMBER_COLOR }}>{directoryById[message.authorId]?.fullName || message.author || currentName || 'Queue'}</strong><time>{formatMessageTime(message.createdAt)}</time>{message.important === true && <span className="q-chat-important-label"><Flag size={12} aria-hidden="true"/>TÄHTIS</span>}</div>
+      <div className="q-chat-meta"><strong style={{ color: DEFAULT_MEMBER_COLOR }}>{directoryById[message.authorId]?.fullName || message.author || currentName || 'Queue'}</strong><time>{formatMessageTime(message.createdAt)}</time>{message.important === true && <span className="q-chat-important-label"><Flag size={12} aria-hidden="true"/>TÄHTIS</span>}</div>
       <p>{message.body}</p>
     </article>)}
     {!messages.length && <div className="q-chat-empty">Vestlust pole veel alustatud.</div>}

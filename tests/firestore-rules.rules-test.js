@@ -78,8 +78,7 @@ test('Firestore Rules enforce member allow-list, scoped notes, queue validation,
   const directory = await getDocs(collection(member.db, 'memberDirectory'))
   assert.equal(directory.size, 1, 'members should read the private-field-free team directory')
   assert.equal('email' in directory.docs[0].data(), false, 'team directory should not expose member emails')
-  await updateDoc(memberRef, { color: '#2a89f5' })
-  assert.equal((await getDoc(memberRef)).data().color, '#2a89f5', 'member should be able to set their own valid chat color')
+  await assert.rejects(updateDoc(memberRef, { color: '#2a89f5' }), error => error.code === 'permission-denied')
   await assert.rejects(updateDoc(memberRef, { color: 'blue' }), error => error.code === 'permission-denied')
   await assert.rejects(updateDoc(directoryRef, { fullName: 'Impersonated Name' }), error => error.code === 'permission-denied')
   const profileBatch = writeBatch(member.db)
@@ -97,10 +96,10 @@ test('Firestore Rules enforce member allow-list, scoped notes, queue validation,
   assert.equal((await getDoc(noteRef)).data().body, 'Sound cue checked', 'members should read valid department notes')
   await assert.rejects(updateDoc(noteRef, { author: 'Impersonated User' }), error => error.code === 'permission-denied')
   const messageRef = doc(collection(member.db, 'events', eventId, 'messages'))
-  await setDoc(messageRef, { body: 'Color test', audience: 'all', author: 'Renamed Member', authorId: member.user.uid, authorColor: '#2a89f5', createdAt: serverTimestamp() })
-  assert.equal((await getDoc(messageRef)).data().authorColor, '#2a89f5', 'member should send chat messages with their saved color')
+  await setDoc(messageRef, { body: 'Plain name', audience: 'all', author: 'Renamed Member', authorId: member.user.uid, createdAt: serverTimestamp() })
+  assert.equal((await getDoc(messageRef)).data().author, 'Renamed Member', 'member should send a message with a plain full name')
   await assert.rejects(setDoc(doc(collection(member.db, 'events', eventId, 'messages')), {
-    body: 'Spoofed color', audience: 'all', author: 'Renamed Member', authorId: member.user.uid, authorColor: '#ff0000', createdAt: serverTimestamp(),
+    body: 'Custom color', audience: 'all', author: 'Renamed Member', authorId: member.user.uid, authorColor: '#ff0000', createdAt: serverTimestamp(),
   }), error => error.code === 'permission-denied')
   const bugReportRef = doc(member.db, 'bugReports', `report-${runId}`)
   await setDoc(bugReportRef, {

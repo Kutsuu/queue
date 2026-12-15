@@ -8,7 +8,8 @@ Queue on kooliürituste tehnilise tiimi ühine tööruum. Kasutajaliides on eest
 - Projekti omanik lisab kasutajad Firebase Authenticationisse. Esimesel sisselogimisel küsib Queue nime ning loob kasutaja enda `members/{UID}` dokumendi automaatselt.
 - Queue avab Firestore’i andmed ainult siis, kui kasutajal on aktiivne `members/{UID}` kirje.
 - Avalik registreerimine peab Firebase Authenticationis olema välja lülitatud. Kui see on sisse lülitatud, saab igaüks konto luua ja Queue liikmeks registreeruda.
-- Kõigil lubatud liikmetel on samad Queue õigused. Rakenduses pole administraatori rolli ega sündmuse kustutamise nuppu.
+- Administraatoriroll kuulub ainult UID-le `VhZEoH20u5M6mzf6cEi6ZI3HgkR2`. Selle aktiveerimiseks lisa Firebase Console’is tema `members/{UID}` dokumendile käsitsi boolean-väli `admin: true`. Rakendus ei paku Admini määramist ega muutmist. Firestore Rules kontrollivad nii UID-d kui ka käsitsi määratud välja.
+- Ainult Admin saab sündmusi luua või kustutada. Sündmuse kustutamine eemaldab enne põhikirjet ka etteasted, märkmed ja vestluse.
 - Kasutaja nimi on vabatekst (kuni 120 märki) ja kuvatakse vestluses sõnumi autorina.
 - Märkmete osakonnad kuvatakse `KÕIK`, `HELI`, `VALGUS`, `VIDEO`, `MUU` (andmebaasis salvestatakse `KÕIK` tehnilise väärtusena `ALL`). Kõik liikmed näevad kõiki märkmeid ja võivad neid filtriga sortida.
 
@@ -47,7 +48,11 @@ Firebase API key on avalik projektiseade koodis. Lisa .env.local faili Firebase 
 
 7. **GitHub Pages:** loo Actions secrets väärtustele VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, VITE_FIREBASE_STORAGE_BUCKET, VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_APP_ID ja VITE_FIREBASE_DATABASE_URL. API key on koodis. GitHub Settings → Pages peab kasutama GitHub Actionsit.
 
-8. **Sündmuse kustutamine:** omanik kustutab sündmusi Firebase Console'is. Queue ei paku sündmuse eemaldamist.
+8. **Adminiõigused ja reeglite uuendamine:** lisa ainult UID `VhZEoH20u5M6mzf6cEi6ZI3HgkR2` dokumendile `members/{UID}` Firebase Console’is väli `admin` tüübiga **boolean** ja väärtusega `true`. Ära loo `admin` välja rakenduse kaudu. Seejärel avalda uued Firestore Rules käsuga `firebase.cmd deploy --only firestore:rules --project queue-8d556`. Ürituste loomine ja kustutamine on pärast Rules’i uuendamist ainult Adminile lubatud.
+
+   Admini väljalogimise käsk logib teised kasutajad Queue rakendusest välja kõigis avatud või uuesti ühenduvates Queue seanssides. See ei tühista Firebase Authenticationi refresh tokeneid ega logi kasutajat teistest rakendustest välja; selleks oleks vaja usaldatud serverit Firebase Admin SDK-ga.
+
+9. **Versioonid:** rakenduse semantiline versioon on `package.json` failis ja avaldatud muudatuste ajalugu `CHANGELOG.md` failis. Uue versiooni jaoks uuenda mõlemat; Queue kuvab versiooni Sätted lehel.
 
 ## Kohalik käivitamine
 
