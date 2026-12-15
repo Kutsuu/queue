@@ -7,7 +7,7 @@ import { createServer } from 'vite'
 globalThis.window = { innerHeight: 900, matchMedia: () => ({ matches: false }) }
 
 const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
-const { CountdownView, ProductionView, SettingsPage } = await vite.ssrLoadModule('/src/ProductionViews.jsx')
+const { CountdownView, ProductionView, QueueEditor, SettingsPage } = await vite.ssrLoadModule('/src/ProductionViews.jsx')
 
 const items = [
   { id: 'act-1', title: 'Opening', performer: 'Stage team', duration: '01:00', type: 'performance', color: '#176c68' },
@@ -64,6 +64,33 @@ test('Timer and Settings render their new states without throwing', () => {
   assert.match(settingsMarkup, /class="q-member-identity"><strong>Test Member<\/strong><\/div><span class="q-member-status-dot/)
   assert.match(settingsMarkup, /class="q-member-identity"><strong>Long Admin Display Name<\/strong><span class="q-admin-badge">Admin<\/span><\/div><span class="q-member-status-dot/)
   assert.match(settingsMarkup, /q-bug-report-body/)
+})
+
+test('Edit renders only the active desktop grid or touch-friendly list and keeps scene changes optional', () => {
+  const props = {
+    event: { id: 'event-1', title: 'Test event', start: '17:00', date: '2026-12-16' },
+    items: [
+      { id: 'act-1', title: 'Opening', performer: 'Team A', duration: '01:00', type: 'performance', color: '#176c68' },
+      { id: 'act-2', title: 'Finale', performer: 'Team B', duration: '02:00', type: 'performance', color: '#7645ff' },
+    ],
+    notesByItem: {}, noteBusy: false, onAddNote: () => {}, onEditNote: () => {}, onDeleteNote: () => {},
+    onSaveItem: async () => true, onSaveItems: async () => true, onDeleteItem: () => {}, onMoveItem: () => {},
+    onAddItem: async () => true, onSaveEvent: async () => true,
+  }
+  globalThis.window.matchMedia = () => ({ matches: false })
+  const desktopMarkup = renderToStaticMarkup(createElement(QueueEditor, props))
+  assert.match(desktopMarkup, /class="q-editor-desktop"/)
+  assert.match(desktopMarkup, /<table class="q-editor-table">/)
+  assert.doesNotMatch(desktopMarkup, /class="q-editor-mobile"/)
+  assert.match(desktopMarkup, /Kleebi Excelist veerud: Esinemine · Laval · Kestus/)
+  assert.match(desktopMarkup, /Lisa 1 min Lava vahetus/)
+  assert.match(desktopMarkup, /aria-label="Eemalda esinemine"/)
+
+  globalThis.window.matchMedia = () => ({ matches: true })
+  const compactMarkup = renderToStaticMarkup(createElement(QueueEditor, props))
+  assert.match(compactMarkup, /class="q-editor-mobile"/)
+  assert.match(compactMarkup, /class="q-editor-mobile-card /)
+  assert.doesNotMatch(compactMarkup, /class="q-editor-desktop"/)
 })
 
 test.after(async () => {

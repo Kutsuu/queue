@@ -5,14 +5,33 @@ import {
   Crosshair, Flag, Pencil, Settings2, SkipBack, SkipForward, Trash2, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import {
-  DEFAULT_MEMBER_COLOR, EVENT_TIME_ZONE, NOTE_DEPARTMENTS, NOTE_FILTER_DEPARTMENTS, calculateDrift, currentDateInZone, dateTimeInZone, formatClock, formatDuration, formatSignedOffset, formatTimelineMinute, getCueWidths, getPerformanceNumbers, isSceneChangeItem,
+  DEFAULT_MEMBER_COLOR, EVENT_TIME_ZONE, MAX_QUEUE_ITEMS, NOTE_DEPARTMENTS, NOTE_FILTER_DEPARTMENTS, calculateDrift, currentDateInZone, dateTimeInZone, formatClock, formatDuration, formatSignedOffset, formatTimelineMinute, getCueWidths, getPerformanceNumbers, isSceneChangeItem,
   isValidColor, isValidFullName, isValidQueueDuration, parseDuration, timelineSecondsAtPixel, timestampToMillis,
 } from './timeline'
+import { mapEditorClipboard, parseEditorClipboard } from './editorGrid'
 
 const DEPARTMENT_LABELS = { ALL: 'KÕIK', HELI: 'HELI', VALGUS: 'VALGUS', VIDEO: 'VIDEO', MUU: 'MUU' }
 const DEFAULT_COLORS = ['#7645ff', '#bd5c41', '#e58f98', '#176c68', '#e000d0', '#4a8d22', '#00a8bd', '#357de0']
 const CUE_GAP_PX = 2
+const EDITOR_COMPACT_QUERY = '(max-width: 1200px), (any-pointer: coarse) and (max-width: 1440px)'
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'
+
+function useCompactEditorLayout() {
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia?.(EDITOR_COMPACT_QUERY).matches === true)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const media = window.matchMedia(EDITOR_COMPACT_QUERY)
+    const update = event => setCompact(event.matches)
+    update(media)
+    if (media.addEventListener) media.addEventListener('change', update)
+    else media.addListener?.(update)
+    return () => {
+      if (media.removeEventListener) media.removeEventListener('change', update)
+      else media.removeListener?.(update)
+    }
+  }, [])
+  return compact
+}
 
 function readStoredNumber(key, fallback, min, max) {
   try {
@@ -406,8 +425,20 @@ function CueTimeline({ items, offsets, timeline, selectedId, onSelect, zoom, set
   </section>
 }
 
-export function QueueEditor({ event, items, queueRevision, notesByItem = {}, noteBusy, onAddNote, onEditNote, onDeleteNote, onSaveItem, onDeleteItem, onMoveItem, onAddItem, onSaveEvent }) {
+function visibleEditorRect(nodes) {
+  if (!nodes) return null
+  for (const node of Object.values(nodes)) {
+    const rect = node?.getBoundingClientRect()
+    if (rect?.width > 0 && rect.height > 0) return rect
+  }
+  return null
+}
+
+export function QueueEditor({ event, items, queueRevision, notesByItem = {}, noteBusy, onAddNote, onEditNote, onDeleteNote, onSaveItem, onSaveItems, onDeleteItem, onMoveItem, onAddItem, onSaveEvent }) {
+  const compactLayout = useCompactEditorLayout()
   const [drafts, setDrafts] = useState({})
+  const [pastedRows, setPastedRows] = useState([])
+  const [pasteMessage, setPasteMessage] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [adding, setAdding] = useState(false)
@@ -417,19 +448,24 @@ export function QueueEditor({ event, items, queueRevision, notesByItem = {}, not
   const [savingRows, setSavingRows] = useState({})
   const [sceneBusy, setSceneBusy] = useState(null)
   const dragRef = useRef(null)
+  const pasteIdRef = useRef(0)
   const rowElements = useRef(new Map())
   const itemRef = useRef(items)
   const moveRef = useRef(onMoveItem)
   itemRef.current = items
   moveRef.current = onMoveItem
 
-  useEffect(() => { setDrafts({}) }, [event?.id])
+  useEffect(() => {
+    setDrafts({})
+    setPastedRows([])
+    setPasteMessage('')
+  }, [event?.id])
   useEffect(() => {
     if (!drag) return
     const move = e => {
       const active = dragRef.current
       if (!active) return
-      const rows = itemRef.current.map(item => ({ item, rect: rowElements.current.get(item.id)?.getBoundingClientRect() })).filter(row => row.rect && !isSceneChangeItem(row.item))
+      const rows = itemRef.current.map(item => ({ item, rect: visibleEditorRect(rowElements.current.get(item.id)) })).filter(row => row.rect && !isSceneChangeItem(row.item))
       const target = rows.find(row => e.clientY < row.rect.top + row.rect.height / 2) || rows[rows.length - 1]
       if (!target || active.targetId === target.item.id) return
       const next = { ...active, targetId: target.item.id }
@@ -456,7 +492,6 @@ export function QueueEditor({ event, items, queueRevision, notesByItem = {}, not
   const eventStart = timestampToMillis(event?.startAt) ?? getStartMillis(event)
   const schedule = useMemo(() => getSegmentSchedule(items, drafts), [items, drafts])
   const actNumbers = getPerformanceNumbers(items)
-  const firstPerformanceIndex = items.findIndex(item => !isSceneChangeItem(item))
   const visibleItems = items.map((item, index) => ({ item, index })).filter(({ item, index }) => {
     const needle = searchQuery.trim()
     if (!needle) return true
@@ -471,6 +506,26 @@ export function QueueEditor({ event, items, queueRevision, notesByItem = {}, not
       || String(draft.duration || '').trim() !== String(item.duration || '').trim()
       || newColor !== color
   }
+  const changedRows = items.map((item, index) => ({ item, index, row: draftFor(item) })).filter(({ item, index, row }) => isDirty(item, row, index))
+  const manualAddition = adding && newDraft.title.trim() ? newDraft : null
+  const pendingAdditionCount = pastedRows.length + (manualAddition ? 1 : 0)
+  const hasPendingChanges = changedRows.length > 0 || pendingAdditionCount > 0
+  const validRow = (item, row) => isValidQueueDuration(row.duration)
+    && (isSceneChangeItem(item) || (String(row.title || '').trim().length > 0 && String(row.title || '').length <= 120 && String(row.performer || '').length <= 120))
+  const canSaveAll = changedRows.every(({ item, row }) => validRow(item, row))
+    && pastedRows.every(row => String(row.title || '').trim().length > 0 && String(row.title || '').length <= 120 && String(row.performer || '').length <= 120 && isValidQueueDuration(row.duration))
+    && (!manualAddition || (String(manualAddition.title).length <= 120 && String(manualAddition.performer || '').length <= 120 && isValidQueueDuration(manualAddition.duration)))
+    && items.length + pendingAdditionCount <= MAX_QUEUE_ITEMS
+
+  const registerRow = (id, variant, node) => {
+    const refs = rowElements.current.get(id) || {}
+    if (node) refs[variant] = node
+    else delete refs[variant]
+    if (Object.keys(refs).length) rowElements.current.set(id, refs)
+    else rowElements.current.delete(id)
+  }
+  const updateDraft = (item, key, value) => setDrafts(current => ({ ...current, [item.id]: { ...(current[item.id] || item), [key]: value } }))
+  const updatePastedRow = (tempId, key, value) => setPastedRows(current => current.map(row => row.tempId === tempId ? { ...row, [key]: value } : row))
   const beginDrag = (e, item) => {
     if (busy || isSceneChangeItem(item) || (e.pointerType === 'mouse' && e.button !== 0)) return
     e.preventDefault()
@@ -478,8 +533,28 @@ export function QueueEditor({ event, items, queueRevision, notesByItem = {}, not
     dragRef.current = next
     setDrag(next)
   }
-  const updateDraft = (item, key, value) => setDrafts(current => ({ ...current, [item.id]: { ...draftFor(item), [key]: value } }))
-
+  const moveByKeyboard = (item, direction) => {
+    const performances = items.filter(candidate => !isSceneChangeItem(candidate))
+    const current = performances.findIndex(candidate => candidate.id === item.id)
+    const target = performances[current + direction]
+    if (!target || busy) return
+    setBusy(true)
+    Promise.resolve(onMoveItem?.(item.id, target.id)).finally(() => setBusy(false))
+  }
+  const saveRow = async (item, row) => {
+    setSavingRows(current => ({ ...current, [item.id]: true }))
+    try {
+      if (await onSaveItem(item.id, row)) setDrafts(current => { const next = { ...current }; delete next[item.id]; return next })
+    } finally {
+      setSavingRows(current => { const next = { ...current }; delete next[item.id]; return next })
+    }
+  }
+  const deleteRow = item => {
+    const question = isSceneChangeItem(item) ? 'Eemalda lava vahetus?' : `Eemalda esinemine „${item.title}“?`
+    if (!window.confirm(question)) return
+    setDrafts(current => { const next = { ...current }; delete next[item.id]; return next })
+    onDeleteItem(item.id)
+  }
   const addTransitionAt = async index => {
     setSceneBusy(index)
     try {
@@ -488,51 +563,205 @@ export function QueueEditor({ event, items, queueRevision, notesByItem = {}, not
       setSceneBusy(null)
     }
   }
+  const pasteGrid = event => {
+    const target = event.target.closest?.('[data-paste-item][data-paste-field], [data-paste-new][data-paste-field]')
+    if (!target || busy) return
+    const rows = parseEditorClipboard(event.clipboardData?.getData('text/plain') || '')
+    if (!rows.length) return
+    event.preventDefault()
+    if (target.dataset.pasteNew === 'true') {
+      const available = Math.max(0, MAX_QUEUE_ITEMS - items.length - pastedRows.length)
+      const eligibleRows = rows.filter(cells => String(cells[0] ?? '').trim())
+      const acceptedRows = eligibleRows.slice(0, available)
+      const [first, ...rest] = acceptedRows
+      if (first) {
+        setNewDraft({
+          title: String(first[0] ?? ''),
+          performer: String(first[1] ?? ''),
+          duration: String(first[2] ?? '').trim() || '03:00',
+          color: DEFAULT_COLORS[items.length % DEFAULT_COLORS.length],
+        })
+        setAdding(true)
+        setPastedRows(current => [...current, ...rest.map((cells, index) => ({
+          title: String(cells[0] ?? ''),
+          performer: String(cells[1] ?? ''),
+          duration: String(cells[2] ?? '').trim() || '03:00',
+          color: DEFAULT_COLORS[(items.length + current.length + index + 1) % DEFAULT_COLORS.length],
+          type: 'performance',
+          tempId: `paste-${Date.now()}-${++pasteIdRef.current}`,
+        }))])
+      }
+      const skipped = rows.length - acceptedRows.length
+      setPasteMessage(acceptedRows.length
+        ? `${acceptedRows.length} rida kopeeriti tabelisse.${skipped ? ` ${skipped} rida jäi lisamata.` : ''}`
+        : 'Kleebitud andmed ei sobitunud tühja esinemisreaga või järjekord on täis.')
+      return
+    }
+    const result = mapEditorClipboard({
+      items, drafts, startItemId: target.dataset.pasteItem, startField: target.dataset.pasteField,
+      rows, maxItems: MAX_QUEUE_ITEMS - pastedRows.length - (manualAddition ? 1 : 0), colors: DEFAULT_COLORS,
+    })
+    setDrafts(result.drafts)
+    if (result.additions.length) {
+      const additions = result.additions.map(row => ({ ...row, tempId: `paste-${Date.now()}-${++pasteIdRef.current}` }))
+      setPastedRows(current => [...current, ...additions])
+    }
+    const changed = result.applied + result.additions.length
+    setPasteMessage(changed
+      ? `${changed} rida kopeeriti tabelisse.${result.ignored ? ` ${result.ignored} rida jäi lisamata.` : ''}`
+      : 'Kleebitud andmed ei sobitunud valitud lahtri ja järjekorraga.')
+  }
+  const saveAllChanges = async () => {
+    if (!canSaveAll || !hasPendingChanges || busy || !onSaveItems) return
+    const updates = changedRows.map(({ item, row }) => ({ id: item.id, values: row }))
+    const additions = [...pastedRows.map(({ tempId, ...row }) => row), ...(manualAddition ? [manualAddition] : [])]
+    setBusy(true)
+    try {
+      if (await onSaveItems(updates, additions)) {
+        setDrafts({})
+        setPastedRows([])
+        setAdding(false)
+        setNewDraft({ title: '', performer: '', duration: '03:00', color: DEFAULT_COLORS[0] })
+        setPasteMessage('Salvestatud.')
+      }
+    } finally { setBusy(false) }
+  }
+  const saveNewPerformance = async () => {
+    if (!newDraft.title.trim() || !isValidQueueDuration(newDraft.duration) || busy || items.length + pastedRows.length >= MAX_QUEUE_ITEMS) return
+    if (await onAddItem({ ...newDraft, type: 'performance' })) {
+      setNewDraft({ title: '', performer: '', duration: '03:00', color: DEFAULT_COLORS[(items.length + 1) % DEFAULT_COLORS.length] })
+      setAdding(false)
+    }
+  }
+  const notePanel = item => <NotePanel
+    className="q-note-panel--edit"
+    notes={notesByItem[item.id] || []}
+    rowAs="article"
+    renderActions={note => <EditorNoteActions item={item} note={note} noteBusy={noteBusy} onEditNote={onEditNote} onDeleteNote={onDeleteNote}/>}
+    footer={<button className="q-editor-note-add" type="button" disabled={noteBusy || busy} onClick={() => onAddNote(item)}><Plus size={14}/>{notesByItem[item.id]?.length ? 'Lisa märkus' : 'Lisa esimene märkus'}</button>}
+  />
+  const dragHandle = item => <button className="q-drag-handle" type="button" disabled={busy || Boolean(searchQuery.trim())} aria-label={`Lohista ${item.title}; kasuta nooli järjekorra muutmiseks`} onPointerDown={event => beginDrag(event, item)} onKeyDown={event => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); moveByKeyboard(item, event.key === 'ArrowUp' ? -1 : 1) } }}><GripVertical size={17}/></button>
+  const actionButtons = (item, row, dirty) => <>
+    <button className="q-icon-button" type="button" title="Salvesta rida" aria-label="Salvesta rida" disabled={!dirty || Boolean(savingRows[item.id]) || !validRow(item, row) || busy} onClick={() => saveRow(item, row)}><Save size={15}/></button>
+    <button className="q-icon-button q-icon-button--danger" type="button" title={isSceneChangeItem(item) ? 'Eemalda lava vahetus' : 'Eemalda esinemine'} aria-label={isSceneChangeItem(item) ? 'Eemalda lava vahetus' : 'Eemalda esinemine'} disabled={busy} onClick={() => deleteRow(item)}><Trash2 size={15}/></button>
+  </>
+  const performanceInput = (item, row, field, label) => <input
+    aria-label={label}
+    data-paste-item={item.id}
+    data-paste-field={field}
+    value={row[field] || ''}
+    onChange={event => updateDraft(item, field, event.target.value)}
+    maxLength={field === 'duration' ? 8 : 120}
+    placeholder={field === 'duration' ? '03:00' : undefined}
+    inputMode={field === 'duration' ? 'numeric' : undefined}
+    className={field === 'duration' && !isValidQueueDuration(row.duration) ? 'is-invalid' : undefined}
+  />
+  const transitionInput = (item, row) => <input
+    aria-label="Lava vahetuse kestus"
+    value={row.duration || ''}
+    onChange={event => updateDraft(item, 'duration', event.target.value)}
+    maxLength={8}
+    placeholder="01:00"
+    inputMode="numeric"
+    className={!isValidQueueDuration(row.duration) ? 'is-invalid' : undefined}
+  />
+  const canInsertTransitionAfter = index => !isSceneChangeItem(items[index]) && (!items[index + 1] || !isSceneChangeItem(items[index + 1]))
+  const addTransitionButton = index => <button type="button" className="q-editor-transition-add" disabled={busy || sceneBusy === index || items.length + pendingAdditionCount >= MAX_QUEUE_ITEMS} onClick={() => addTransitionAt(index)}><Plus size={14}/>{sceneBusy === index ? 'Lisan…' : 'Lisa 1 min Lava vahetus'}</button>
 
-  return <section className="q-editor-page">
+  return <section className="q-editor-page" onPaste={pasteGrid}>
     <EventSettingsEditor event={event} onSave={onSaveEvent}/>
-    <div className={`q-editor-toolbar ${searchQuery.trim() ? 'is-searching' : ''}`}><button className="q-button q-button--primary" disabled={!event || busy || items.length >= 400} onClick={() => setAdding(true)}><Plus size={15}/>Lisa esinemine</button><span>{searchQuery.trim() ? `${visibleItems.filter(({ item }) => !isSceneChangeItem(item)).length} / ` : ''}{items.filter(item => !isSceneChangeItem(item)).length} esinemist</span><SearchControl value={searchQuery} onChange={setSearchQuery} open={searchOpen} setOpen={setSearchOpen} placeholder="Otsi esinejat või pealkirja"/></div>
-    {!event ? <div className="q-empty">Vali või loo tööruum seadete lehel.</div> : <div className="q-editor-table-wrap"><table className="q-editor-table"><thead><tr><th>#</th><th>Esinemine</th><th>Laval</th><th>Algus</th><th>Lõpp</th><th>Kestus</th><th>Värv</th><th/></tr></thead><tbody>
-      {visibleItems.map(({ item, index }) => {
-        const row = draftFor(item)
-        const transition = isSceneChangeItem(item)
-        const number = actNumbers[index]
-        const dirty = isDirty(item, row, index)
-        const canInsertTransition = !transition && index < items.length - 1 && !isSceneChangeItem(items[index + 1])
-        const moveByKeyboard = direction => {
-          const performances = items.filter(candidate => !isSceneChangeItem(candidate))
-          const current = performances.findIndex(candidate => candidate.id === item.id)
-          const target = performances[current + direction]
-          if (!target || busy) return
-          setBusy(true)
-          Promise.resolve(onMoveItem?.(item.id, target.id)).finally(() => setBusy(false))
-        }
-        return <Fragment key={item.id}>
-          <tr ref={node => node ? rowElements.current.set(item.id, node) : rowElements.current.delete(item.id)} className={`q-editor-row ${transition ? 'is-transition' : ''} ${drag?.id === item.id ? 'is-dragging' : ''} ${drag?.targetId === item.id ? 'is-drop-target' : ''}`}>
-            <td className="q-row-index">{transition ? <ArrowLeftRight size={15}/> : <><span>{String(number).padStart(2, '0')}</span><button className="q-drag-handle" type="button" disabled={busy || Boolean(searchQuery.trim())} aria-label={`Lohista ${item.title}; kasuta nooli järjekorra muutmiseks`} onPointerDown={e => beginDrag(e, item)} onKeyDown={e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); moveByKeyboard(e.key === 'ArrowUp' ? -1 : 1) } }}><GripVertical size={17}/></button></>}</td>
-            <td data-label="Esinemine">{transition ? <strong className="q-transition-title">Lava vahetus</strong> : <input aria-label="Esinemise pealkiri" value={row.title || ''} onChange={e => updateDraft(item, 'title', e.target.value)} maxLength={120}/>}</td>
-            <td data-label="Laval">{transition ? <span className="q-muted">—</span> : <input aria-label="Kes laval" value={row.performer || ''} onChange={e => updateDraft(item, 'performer', e.target.value)} maxLength={120}/>}</td>
-            <td data-label="Algus"><time>{formatScheduledTime(eventStart, schedule[index]?.start ?? 0)}</time></td>
-            <td data-label="Lõpp"><time>{formatScheduledTime(eventStart, schedule[index]?.end ?? 0)}</time></td>
-            <td data-label="Kestus"><input aria-label={transition ? 'Lava vahetuse kestus' : 'Esinemise kestus'} className={!isValidQueueDuration(row.duration) ? 'is-invalid' : ''} value={row.duration || ''} onChange={e => updateDraft(item, 'duration', e.target.value)} placeholder="03:00" inputMode="numeric"/></td>
-            <td data-label="Värv">{transition ? <span className="q-transition-swatch"/> : <input className="q-color-input" type="color" aria-label={`Värv: ${item.title}`} value={isValidColor(row.color) ? row.color : DEFAULT_COLORS[index % DEFAULT_COLORS.length]} onChange={e => updateDraft(item, 'color', e.target.value)}/>}</td>
-            <td className="q-row-actions"><button className="q-icon-button" title="Salvesta rida" aria-label="Salvesta rida" disabled={!dirty || Boolean(savingRows[item.id]) || !isValidQueueDuration(row.duration) || (!transition && !String(row.title || '').trim())} onClick={async () => { setSavingRows(current => ({ ...current, [item.id]: true })); try { if (await onSaveItem(item.id, row)) setDrafts(current => { const next = { ...current }; delete next[item.id]; return next }) } finally { setSavingRows(current => { const next = { ...current }; delete next[item.id]; return next }) } }}><Save size={15}/></button><button className="q-icon-button q-icon-button--danger" title={transition ? 'Eemalda lava vahetus' : 'Eemalda esinemine'} aria-label={transition ? 'Eemalda lava vahetus' : 'Eemalda esinemine'} onClick={() => { const question = transition ? 'Eemalda lava vahetus?' : `Eemalda esinemine „${item.title}“?`; if (window.confirm(question)) onDeleteItem(item.id) }}><Trash2 size={15}/></button></td>
-          </tr>
-          {!transition && <tr className="q-editor-notes-row"><td colSpan={8}>
-            <NotePanel
-              className="q-note-panel--edit"
-              notes={notesByItem[item.id] || []}
-              rowAs="article"
-              renderActions={note => <EditorNoteActions item={item} note={note} noteBusy={noteBusy} onEditNote={onEditNote} onDeleteNote={onDeleteNote}/>}
-              footer={<button className="q-editor-note-add" type="button" disabled={noteBusy || busy} onClick={() => onAddNote(item)}><Plus size={14}/>{notesByItem[item.id]?.length ? 'Lisa märkus' : 'Lisa esimene märkus'}</button>}
-            />
-          </td></tr>}
-          {canInsertTransition && <tr className="q-gap-row"><td colSpan={8}><button type="button" disabled={sceneBusy === index} onClick={() => addTransitionAt(index)}><Plus size={14}/> {sceneBusy === index ? 'Lisan…' : 'Lisa 1 min lava vahetus'}</button></td></tr>}
-          {firstPerformanceIndex === index && index === items.length - 1 && <tr className="q-end-hint"><td colSpan={8}>Uue esinemise lisamisel lisatakse lava vahetus automaatselt.</td></tr>}
-        </Fragment>
-      })}
-      {adding && <tr className="q-new-row"><td>+</td><td data-label="Esinemine"><input aria-label="Esinemise pealkiri" placeholder="Pealkiri" value={newDraft.title} onChange={e => setNewDraft(current => ({ ...current, title: e.target.value }))}/></td><td data-label="Laval"><input aria-label="Kes laval" placeholder="Nimi või rühm" value={newDraft.performer} onChange={e => setNewDraft(current => ({ ...current, performer: e.target.value }))}/></td><td data-label="Algus">—</td><td data-label="Lõpp">—</td><td data-label="Kestus"><input aria-label="Kestus" inputMode="numeric" className={!isValidQueueDuration(newDraft.duration) ? 'is-invalid' : ''} value={newDraft.duration} onChange={e => setNewDraft(current => ({ ...current, duration: e.target.value }))}/></td><td data-label="Värv"><input className="q-color-input" type="color" aria-label="Värv" value={newDraft.color} onChange={e => setNewDraft(current => ({ ...current, color: e.target.value }))}/></td><td className="q-row-actions"><button className="q-icon-button" title="Lisa" disabled={!newDraft.title.trim() || !isValidQueueDuration(newDraft.duration) || busy || items.length >= 400} onClick={async () => { if (await onAddItem({ ...newDraft, type: 'performance' })) { setNewDraft({ title: '', performer: '', duration: '03:00', color: DEFAULT_COLORS[(items.length + 1) % DEFAULT_COLORS.length] }); setAdding(false) } }}><Check size={15}/></button><button className="q-icon-button" title="Tühista" onClick={() => setAdding(false)}><X size={15}/></button></td></tr>}
-    </tbody></table>{!items.length && !adding && <div className="q-empty">Järjekord on tühi. Lisa esimene esinemine.</div>}{items.length > 0 && !visibleItems.length && !adding && <div className="q-empty">Otsingule vastavaid esinemisi ei leitud.</div>}</div>}
+    <div className={`q-editor-toolbar ${searchQuery.trim() ? 'is-searching' : ''}`}>
+      <button className="q-button q-button--primary" disabled={!event || busy || items.length + pendingAdditionCount >= MAX_QUEUE_ITEMS} onClick={() => setAdding(true)}><Plus size={15}/>Lisa esinemine</button>
+      <span>{searchQuery.trim() ? `${visibleItems.filter(({ item }) => !isSceneChangeItem(item)).length} / ` : ''}{items.filter(item => !isSceneChangeItem(item)).length + pendingAdditionCount} esinemist</span>
+      {hasPendingChanges && <button className="q-button q-button--primary q-editor-save-all" type="button" disabled={!canSaveAll || busy} onClick={saveAllChanges}><Save size={15}/>Salvesta muudatused ({changedRows.length + pendingAdditionCount})</button>}
+      <SearchControl value={searchQuery} onChange={setSearchQuery} open={searchOpen} setOpen={setSearchOpen} placeholder="Otsi esinejat või pealkirja"/>
+    </div>
+    <div className="q-editor-clipboard-help">Kleebi Excelist veerud: Esinemine · Laval · Kestus</div>
+    {pasteMessage && <div className="q-editor-paste-status" role="status">{pasteMessage}</div>}
+    {!event ? <div className="q-empty">Vali või loo tööruum seadete lehel.</div> : <>
+      {!compactLayout && <div className="q-editor-desktop">
+        <div className="q-editor-table-wrap"><table className="q-editor-table"><thead><tr><th>#</th><th>Esinemine</th><th>Laval</th><th>Kestus</th><th>Algus</th><th>Lõpp</th><th>Värv</th><th/></tr></thead><tbody>
+          {visibleItems.map(({ item, index }) => {
+            const row = draftFor(item)
+            const transition = isSceneChangeItem(item)
+            const number = actNumbers[index]
+            const dirty = isDirty(item, row, index)
+            return <Fragment key={item.id}>
+              <tr ref={node => registerRow(item.id, 'desktop', node)} data-editor-item={item.id} className={`q-editor-row ${transition ? 'is-transition' : ''} ${dirty ? 'is-dirty' : ''} ${drag?.id === item.id ? 'is-dragging' : ''} ${drag?.targetId === item.id ? 'is-drop-target' : ''}`}>
+                <td className="q-row-index">{transition ? <ArrowLeftRight size={15}/> : <><span>{String(number).padStart(2, '0')}</span>{dragHandle(item)}</>}</td>
+                <td data-label="Esinemine">{transition ? <strong className="q-transition-title">Lava vahetus</strong> : performanceInput(item, row, 'title', 'Esinemise pealkiri')}</td>
+                <td data-label="Laval">{transition ? <span className="q-muted">—</span> : performanceInput(item, row, 'performer', 'Kes laval')}</td>
+                <td data-label="Kestus">{transition ? transitionInput(item, row) : performanceInput(item, row, 'duration', 'Esinemise kestus')}</td>
+                <td data-label="Algus"><time>{formatScheduledTime(eventStart, schedule[index]?.start ?? 0)}</time></td>
+                <td data-label="Lõpp"><time>{formatScheduledTime(eventStart, schedule[index]?.end ?? 0)}</time></td>
+                <td data-label="Värv">{transition ? <span className="q-transition-swatch"/> : <input className="q-color-input" type="color" aria-label={`Värv: ${item.title}`} value={isValidColor(row.color) ? row.color : DEFAULT_COLORS[index % DEFAULT_COLORS.length]} onChange={event => updateDraft(item, 'color', event.target.value)}/>}</td>
+                <td className="q-row-actions">{actionButtons(item, row, dirty)}</td>
+              </tr>
+              {!transition && <tr className="q-editor-notes-row"><td colSpan={8}>{notePanel(item)}</td></tr>}
+              {canInsertTransitionAfter(index) && <tr className="q-gap-row"><td colSpan={8}>{addTransitionButton(index)}</td></tr>}
+            </Fragment>
+          })}
+          {pastedRows.map(row => <tr className="q-editor-row q-pasted-row is-dirty" key={row.tempId}>
+            <td className="q-row-index">+</td>
+            <td data-label="Esinemine"><input aria-label="Esinemise pealkiri" maxLength={120} value={row.title} onChange={event => updatePastedRow(row.tempId, 'title', event.target.value)} className={!row.title.trim() ? 'is-invalid' : undefined}/></td>
+            <td data-label="Laval"><input aria-label="Kes laval" maxLength={120} value={row.performer} onChange={event => updatePastedRow(row.tempId, 'performer', event.target.value)}/></td>
+            <td data-label="Kestus"><input aria-label="Esinemise kestus" maxLength={8} inputMode="numeric" value={row.duration} onChange={event => updatePastedRow(row.tempId, 'duration', event.target.value)} className={!isValidQueueDuration(row.duration) ? 'is-invalid' : undefined}/></td>
+            <td data-label="Algus">—</td><td data-label="Lõpp">—</td>
+            <td data-label="Värv"><input className="q-color-input" type="color" aria-label="Värv" value={row.color} onChange={event => updatePastedRow(row.tempId, 'color', event.target.value)}/></td>
+            <td className="q-row-actions"><button className="q-icon-button q-icon-button--danger" type="button" title="Eemalda uus rida" aria-label="Eemalda uus rida" onClick={() => setPastedRows(current => current.filter(value => value.tempId !== row.tempId))}><Trash2 size={15}/></button></td>
+          </tr>)}
+          {adding && <tr className="q-new-row"><td>+</td><td data-label="Esinemine"><input aria-label="Esinemise pealkiri" data-paste-new="true" data-paste-field="title" placeholder="Pealkiri" maxLength={120} value={newDraft.title} onChange={event => setNewDraft(current => ({ ...current, title: event.target.value }))}/></td><td data-label="Laval"><input aria-label="Kes laval" placeholder="Nimi või rühm" maxLength={120} value={newDraft.performer} onChange={event => setNewDraft(current => ({ ...current, performer: event.target.value }))}/></td><td data-label="Kestus"><input aria-label="Kestus" inputMode="numeric" className={!isValidQueueDuration(newDraft.duration) ? 'is-invalid' : ''} value={newDraft.duration} onChange={event => setNewDraft(current => ({ ...current, duration: event.target.value }))}/></td><td data-label="Algus">—</td><td data-label="Lõpp">—</td><td data-label="Värv"><input className="q-color-input" type="color" aria-label="Värv" value={newDraft.color} onChange={event => setNewDraft(current => ({ ...current, color: event.target.value }))}/></td><td className="q-row-actions"><button className="q-icon-button" type="button" title="Lisa" disabled={!newDraft.title.trim() || !isValidQueueDuration(newDraft.duration) || busy || items.length + pastedRows.length >= MAX_QUEUE_ITEMS} onClick={saveNewPerformance}><Check size={15}/></button><button className="q-icon-button" type="button" title="Tühista" onClick={() => setAdding(false)}><X size={15}/></button></td></tr>}
+        </tbody></table>{!items.length && !pastedRows.length && !adding && <div className="q-empty">Järjekord on tühi. Lisa esimene esinemine.</div>}{items.length > 0 && !visibleItems.length && !adding && !pastedRows.length && <div className="q-empty">Otsingule vastavaid esinemisi ei leitud.</div>}</div>
+      </div>}
+      {compactLayout && <div className="q-editor-mobile">
+        <div className="q-editor-mobile-list">
+          {visibleItems.map(({ item, index }) => {
+            const row = draftFor(item)
+            const transition = isSceneChangeItem(item)
+            const number = actNumbers[index]
+            const dirty = isDirty(item, row, index)
+            return <Fragment key={item.id}>
+              {transition ? <article ref={node => registerRow(item.id, 'mobile', node)} data-editor-item={item.id} className={`q-editor-mobile-transition ${dirty ? 'is-dirty' : ''} ${drag?.id === item.id ? 'is-dragging' : ''} ${drag?.targetId === item.id ? 'is-drop-target' : ''}`}>
+                <div className="q-editor-mobile-transition-head"><ArrowLeftRight size={16}/><strong>Lava vahetus</strong><span className="q-editor-mobile-actions">{actionButtons(item, row, dirty)}</span></div>
+                <div className="q-editor-mobile-transition-fields"><label>Kestus{transitionInput(item, row)}</label><div><span>Algus <time>{formatScheduledTime(eventStart, schedule[index]?.start ?? 0)}</time></span><span>Lõpp <time>{formatScheduledTime(eventStart, schedule[index]?.end ?? 0)}</time></span></div></div>
+              </article> : <article ref={node => registerRow(item.id, 'mobile', node)} data-editor-item={item.id} className={`q-editor-mobile-card ${dirty ? 'is-dirty' : ''} ${drag?.id === item.id ? 'is-dragging' : ''} ${drag?.targetId === item.id ? 'is-drop-target' : ''}`}>
+                <header className="q-editor-mobile-card-head"><span className="q-row-index"><span>{String(number).padStart(2, '0')}</span></span>{dragHandle(item)}<span className="q-editor-mobile-actions">{actionButtons(item, row, dirty)}</span></header>
+                <div className="q-editor-mobile-fields">
+                  <label className="is-wide">Esinemine{performanceInput(item, row, 'title', 'Esinemise pealkiri')}</label>
+                  <label className="is-wide">Laval{performanceInput(item, row, 'performer', 'Kes laval')}</label>
+                  <label>Kestus{performanceInput(item, row, 'duration', 'Esinemise kestus')}</label>
+                  <label>Värv<input className="q-color-input" type="color" aria-label={`Värv: ${item.title}`} value={isValidColor(row.color) ? row.color : DEFAULT_COLORS[index % DEFAULT_COLORS.length]} onChange={event => updateDraft(item, 'color', event.target.value)}/></label>
+                  <div className="q-editor-mobile-times"><span>Algus <time>{formatScheduledTime(eventStart, schedule[index]?.start ?? 0)}</time></span><span>Lõpp <time>{formatScheduledTime(eventStart, schedule[index]?.end ?? 0)}</time></span></div>
+                </div>
+                {notePanel(item)}
+              </article>}
+              {!transition && canInsertTransitionAfter(index) && <div className="q-editor-mobile-gap">{addTransitionButton(index)}</div>}
+            </Fragment>
+          })}
+          {pastedRows.map(row => <article className="q-editor-mobile-card q-pasted-row is-dirty" key={row.tempId}>
+            <header className="q-editor-mobile-card-head"><strong>Uus esinemine</strong><button className="q-icon-button q-icon-button--danger" type="button" title="Eemalda uus rida" aria-label="Eemalda uus rida" onClick={() => setPastedRows(current => current.filter(value => value.tempId !== row.tempId))}><Trash2 size={15}/></button></header>
+            <div className="q-editor-mobile-fields">
+              <label className="is-wide">Esinemine<input maxLength={120} value={row.title} onChange={event => updatePastedRow(row.tempId, 'title', event.target.value)} className={!row.title.trim() ? 'is-invalid' : undefined}/></label>
+              <label className="is-wide">Laval<input maxLength={120} value={row.performer} onChange={event => updatePastedRow(row.tempId, 'performer', event.target.value)}/></label>
+              <label>Kestus<input maxLength={8} inputMode="numeric" value={row.duration} onChange={event => updatePastedRow(row.tempId, 'duration', event.target.value)} className={!isValidQueueDuration(row.duration) ? 'is-invalid' : undefined}/></label>
+              <label>Värv<input className="q-color-input" type="color" value={row.color} aria-label="Värv" onChange={event => updatePastedRow(row.tempId, 'color', event.target.value)}/></label>
+            </div>
+          </article>)}
+          {adding && <article className="q-editor-mobile-card q-editor-mobile-new">
+            <header className="q-editor-mobile-card-head"><strong>Uus esinemine</strong><button className="q-icon-button" type="button" title="Tühista" aria-label="Tühista" onClick={() => setAdding(false)}><X size={15}/></button></header>
+            <div className="q-editor-mobile-fields">
+              <label className="is-wide">Esinemine<input aria-label="Esinemise pealkiri" data-paste-new="true" data-paste-field="title" placeholder="Pealkiri" maxLength={120} value={newDraft.title} onChange={event => setNewDraft(current => ({ ...current, title: event.target.value }))}/></label>
+              <label className="is-wide">Laval<input aria-label="Kes laval" placeholder="Nimi või rühm" maxLength={120} value={newDraft.performer} onChange={event => setNewDraft(current => ({ ...current, performer: event.target.value }))}/></label>
+              <label>Kestus<input aria-label="Kestus" inputMode="numeric" className={!isValidQueueDuration(newDraft.duration) ? 'is-invalid' : ''} value={newDraft.duration} onChange={event => setNewDraft(current => ({ ...current, duration: event.target.value }))}/></label>
+              <label>Värv<input className="q-color-input" type="color" aria-label="Värv" value={newDraft.color} onChange={event => setNewDraft(current => ({ ...current, color: event.target.value }))}/></label>
+            </div>
+            <button className="q-button q-button--primary q-editor-mobile-add" type="button" disabled={!newDraft.title.trim() || !isValidQueueDuration(newDraft.duration) || busy || items.length + pastedRows.length >= MAX_QUEUE_ITEMS} onClick={saveNewPerformance}><Check size={15}/>Lisa esinemine</button>
+          </article>}
+        </div>
+        {!items.length && !pastedRows.length && !adding && <div className="q-empty">Järjekord on tühi. Lisa esimene esinemine.</div>}
+        {items.length > 0 && !visibleItems.length && !adding && !pastedRows.length && <div className="q-empty">Otsingule vastavaid esinemisi ei leitud.</div>}
+      </div>}
+    </>}
   </section>
 }
 

@@ -8,7 +8,7 @@ import {
 import { onValue, ref } from 'firebase/database'
 import { auth, db, isFirebaseConfigured, isServerClockConfigured, realtimeDb } from './firebase'
 import {
-  NOTE_DEPARTMENTS, NOTE_FILTER_DEPARTMENTS, deriveTimeline, getSegmentStarts,
+  MAX_QUEUE_ITEMS, NOTE_DEPARTMENTS, NOTE_FILTER_DEPARTMENTS, deriveTimeline, getSegmentStarts,
   dateTimeInZone, isSceneChangeItem, isValidColor, isValidFullName, isValidQueueDuration, normalizeLegacyDepartment,
   readTimelineState, sortNotesByDepartment, timestampToMillis,
 } from './timeline'
@@ -20,7 +20,6 @@ import {
 const NOTE_QUERY_DEPARTMENTS = ['ALL', 'HELI', 'VALGUS', 'VIDEO', 'MUU']
 const LEGACY_NOTE_AUDIENCES = ['all', 'sound', 'lighting', 'video']
 const DEFAULT_COLORS = ['#7645ff', '#bd5c41', '#e58f98', '#176c68', '#e000d0', '#4a8d22', '#00a8bd', '#357de0']
-const MAX_QUEUE_ITEMS = 400
 const PRESENCE_HEARTBEAT_MS = 2 * 60_000
 const ADMIN_UID = 'VhZEoH20u5M6mzf6cEi6ZI3HgkR2'
 const ADMIN_CONTROL_PATH = ['settings', 'adminControl']
@@ -1081,6 +1080,102 @@ function QueueApplication() {
     finally { finishOperation() }
   }
 
+  async function saveQueueItems(updates, additions = []) {
+    if (!db || !user || !eventId || (!updates.length && !additions.length)) return false
+    if (items.length + additions.length > MAX_QUEUE_ITEMS) {
+      showToast(`Järjekorras saab olla kuni ${MAX_QUEUE_ITEMS} rida.`)
+      return false
+    }
+    const updateById = new Map(updates.map(update => [update.id, update.values]))
+    const itemById = new Map(items.map(item => [item.id, item]))
+    if (updateById.size !== updates.length || updates.some(update => !itemById.has(update.id))) {
+      showToast('Järjekord muutus enne salvestamist. Laadi leht uuesti.')
+      return false
+    }
+    const cleanAdditions = additions.map((value, index) => ({
+      title: String(value.title || '').trim(),
+      performer: String(value.performer || '').trim(),
+      duration: String(value.duration || '').trim(),
+      color: isValidColor(value.color) ? value.color : DEFAULT_COLORS[(items.length + index) % DEFAULT_COLORS.length],
+    }))
+    if (updates.some(({ id, values }) => !values || !isValidQueueDuration(String(values.duration || '').trim())
+      || (!isSceneChangeItem(itemById.get(id))
+        && (!String(values.title || '').trim() || String(values.title || '').length > 120 || String(values.performer || '').length > 120)))
+      || cleanAdditions.some(value => !value.title || value.title.length > 120 || value.performer.length > 120 || !isValidQueueDuration(value.duration))) {
+      showToast('Kontrolli pealkirju, laval olevaid nimesid ja kestusi.')
+      return false
+    }
+
+    const references = items.map(item => doc(db, 'events', eventId, 'items', item.id))
+    const newReferences = cleanAdditions.map(() => doc(collection(db, 'events', eventId, 'items')))
+    const eventRef = doc(db, 'events', eventId)
+    const revision = eventId === queueRevisionRef.current.eventId ? queueRevisionRef.current.revision : Number(event?.queueRevision) || 0
+    if (!beginOperation()) return false
+    try {
+      await runTransaction(db, async transaction => {
+        const eventSnapshot = await transaction.get(eventRef)
+        if (!eventSnapshot.exists()) throw new Error('Üritust ei leitud.')
+        const remote = eventSnapshot.data()
+        if ((Number(remote.queueRevision) || 0) !== revision) throw new Error('Järjekord muutus teises seadmes. Oota sünkroonimist ja proovi uuesti.')
+        const snapshots = []
+        for (const reference of references) snapshots.push(await transaction.get(reference))
+        const rows = snapshots.filter(snapshot => snapshot.exists()).map(snapshot => ({ id: snapshot.id, ...snapshot.data() })).sort((a, b) => a.order - b.order)
+        if (rows.length !== items.length) throw new Error('Järjekord muutus salvestamise ajal. Laadi see uuesti.')
+
+        const nextById = new Map()
+        for (const row of rows) {
+          const values = updateById.get(row.id)
+          if (!values) continue
+          const next = isSceneChangeItem(row)
+            ? { duration: String(values.duration || '').trim() }
+            : {
+                title: String(values.title || '').trim(),
+                performer: String(values.performer || '').trim(),
+                duration: String(values.duration || '').trim(),
+                color: isValidColor(values.color) ? values.color : row.color || DEFAULT_COLORS[row.order % DEFAULT_COLORS.length],
+              }
+          nextById.set(row.id, next)
+        }
+        if (nextById.size !== updateById.size) throw new Error('Mõnda rida ei leitud. Laadi leht uuesti.')
+
+        const nextRows = rows.map(row => ({ ...row, ...(nextById.get(row.id) || {}) }))
+        const createdRows = cleanAdditions.map((value, index) => ({
+          id: newReferences[index].id,
+          ...value,
+          description: '',
+          type: 'performance',
+          order: rows.length + index,
+          createdAt: serverTimestamp(),
+        }))
+        nextRows.push(...createdRows)
+        validateQueueRows(nextRows)
+        if (nextRows.some(row => String(row.title || '').length > 120 || String(row.performer || '').length > 120)) {
+          throw new Error('Pealkiri ja laval olev nimi võivad olla kuni 120 märki.')
+        }
+
+        const referenceById = new Map(references.map(reference => [reference.id, reference]))
+        for (const [id, values] of nextById) transaction.update(referenceById.get(id), values)
+        createdRows.forEach((row, index) => {
+          const { id, ...documentData } = row
+          transaction.set(newReferences[index], documentData)
+        })
+        const nextTimeline = rebaseTimelineAfterQueueEdit(remote, rows, nextRows, Date.now() + (clockOffset ?? 0), user.uid)
+        transaction.update(eventRef, {
+          queueRevision: revision + 1,
+          ...(nextTimeline ? { timeline: nextTimeline } : {}),
+          updatedAt: serverTimestamp(), updatedBy: user.uid,
+        })
+      })
+      queueRevisionRef.current = { eventId, revision: revision + 1 }
+      setEvents(current => current.map(item => item.id === eventId ? { ...item, queueRevision: revision + 1 } : item))
+      showToast('Järjekorra muudatused salvestatud')
+      return true
+    } catch (error) {
+      showToast(error.message?.replace(/^Firebase:\s*/, '') || 'Järjekorra muudatusi ei saanud salvestada.')
+      return false
+    } finally { finishOperation() }
+  }
+
   async function addQueueItem(values, requestedIndex = items.length) {
     if (!db || !user) return false
     const isTransition = values.type === 'scene-change'
@@ -1098,11 +1193,7 @@ function QueueApplication() {
     if (!isValidQueueDuration(newItem.duration)) { showToast('Kestus peab olema üle 00:00 ja mitte pikem kui 24 tundi.'); return false }
     if (items.length >= MAX_QUEUE_ITEMS) { showToast(`Järjekorras saab olla kuni ${MAX_QUEUE_ITEMS} rida.`); return false }
     let insertAt = Math.max(0, Math.min(items.length, Number.isInteger(requestedIndex) ? requestedIndex : items.length))
-    const entries = []
-    if (!isTransition && insertAt === items.length && items.some(item => !isSceneChangeItem(item)) && !isSceneChangeItem(items[items.length - 1])) {
-      entries.push({ title: 'Lava vahetus', performer: '', description: '', duration: '01:00', type: 'scene-change', order: 0, color: '#59616c', createdAt: serverTimestamp() })
-    }
-    entries.push(newItem)
+    const entries = [newItem]
     const references = items.map(item => doc(db, 'events', eventId, 'items', item.id))
     const newReferences = entries.map(() => doc(collection(db, 'events', eventId, 'items')))
     const eventRef = doc(db, 'events', eventId)
@@ -1266,7 +1357,7 @@ function QueueApplication() {
     {eventsError && <div className="q-banner" role="alert">{eventsError}</div>}
     {itemsError && <div className="q-banner" role="alert">{itemsError}</div>}
     {notesError && <div className="q-banner" role="alert">{notesError}</div>}
-    {mode === 'settings' ? <SettingsPage events={events} selectedEventId={eventId} member={member} isAdmin={isAdmin} directoryMembers={directoryMembers} directoryError={directoryError} networkOnline={networkOnline} logoutBusy={logoutBusy} deletingEventId={deletingEventId} onSelectEvent={id => { setEventId(id); setMode('production') }} onCreateEvent={() => { setEventDialogError(''); setShowCreateEvent(true) }} onDeleteEvent={deleteEvent} onLogoutOtherUsers={logoutOtherUsers} onSignOut={logout} onSaveProfile={saveMemberSettings} onSendBugReport={sendBugReport} bugReportBusy={bugReportBusy}/> : !event ? <section className="q-empty-workspace"><h1>{eventsReady ? 'Tööruumi pole valitud' : 'Laen tööruume…'}</h1>{eventsReady && <button className="q-button q-button--primary" onClick={() => setMode('settings')}><Settings2 size={15}/>Ava tööruumid</button>}</section> : mode === 'edit' ? <QueueEditor event={eventDoc || event} items={items} notesByItem={allNotesByItem} noteBusy={noteBusy} onAddNote={item => setNoteItem({ item, note: null })} onEditNote={(item, note) => setNoteItem({ item, note })} onDeleteNote={deleteNote} queueRevision={event.queueRevision} onSaveItem={saveItem} onDeleteItem={deleteItem} onMoveItem={moveItem} onAddItem={addQueueItem} onSaveEvent={saveEvent}/> : (mode === 'production' || mode === 'host') ? (
+    {mode === 'settings' ? <SettingsPage events={events} selectedEventId={eventId} member={member} isAdmin={isAdmin} directoryMembers={directoryMembers} directoryError={directoryError} networkOnline={networkOnline} logoutBusy={logoutBusy} deletingEventId={deletingEventId} onSelectEvent={id => { setEventId(id); setMode('production') }} onCreateEvent={() => { setEventDialogError(''); setShowCreateEvent(true) }} onDeleteEvent={deleteEvent} onLogoutOtherUsers={logoutOtherUsers} onSignOut={logout} onSaveProfile={saveMemberSettings} onSendBugReport={sendBugReport} bugReportBusy={bugReportBusy}/> : !event ? <section className="q-empty-workspace"><h1>{eventsReady ? 'Tööruumi pole valitud' : 'Laen tööruume…'}</h1>{eventsReady && <button className="q-button q-button--primary" onClick={() => setMode('settings')}><Settings2 size={15}/>Ava tööruumid</button>}</section> : mode === 'edit' ? <QueueEditor event={eventDoc || event} items={items} notesByItem={allNotesByItem} noteBusy={noteBusy} onAddNote={item => setNoteItem({ item, note: null })} onEditNote={(item, note) => setNoteItem({ item, note })} onDeleteNote={deleteNote} queueRevision={event.queueRevision} onSaveItem={saveItem} onSaveItems={saveQueueItems} onDeleteItem={deleteItem} onMoveItem={moveItem} onAddItem={addQueueItem} onSaveEvent={saveEvent}/> : (mode === 'production' || mode === 'host') ? (
       !itemsReady ? <div className="q-empty-workspace">Laen järjekorda…</div> : <>
         <ProductionView
           mode={mode}
