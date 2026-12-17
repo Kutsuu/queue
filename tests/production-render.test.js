@@ -6,7 +6,7 @@ import { createServer } from 'vite'
 
 globalThis.window = { innerHeight: 900, matchMedia: () => ({ matches: false }) }
 
-const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
+const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', optimizeDeps: { noDiscovery: true } })
 const { CountdownView, ProductionView, QueueEditor, SettingsPage } = await vite.ssrLoadModule('/src/ProductionViews.jsx')
 
 const items = [
