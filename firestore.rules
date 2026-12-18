@@ -13,6 +13,14 @@ service cloud.firestore {
       return /databases/$(database)/documents/memberRevocations/$(uid);
     }
 
+    function memberDirectoryPath(uid) {
+      return /databases/$(database)/documents/memberDirectory/$(uid);
+    }
+
+    function roleCatalogPath() {
+      return /databases/$(database)/documents/settings/roles;
+    }
+
     function isMember() {
       return signedIn()
         && !exists(memberRevocationPath(request.auth.uid))
@@ -34,14 +42,37 @@ service cloud.firestore {
         && get(memberPath(request.auth.uid)).data.get('admin', false) == true;
     }
 
-    function eventDeleting(eventId) {
+    function eventReadable(eventId) {
       let eventPath = /databases/$(database)/documents/events/$(eventId);
-      return eventExists(eventId) && get(eventPath).data.get('deleting', false) == true;
+      return eventExists(eventId)
+        && ((get(eventPath).data.get('archived', false) != true
+          && get(eventPath).data.get('deleting', false) != true) || isAdmin());
+    }
+
+    function hasHostRole() {
+      let directoryPath = memberDirectoryPath(request.auth.uid);
+      return exists(directoryPath)
+        && get(directoryPath).data.get('roles', []) is list
+        && get(directoryPath).data.get('roles', []).hasAny(['Host']);
+    }
+
+    function canHost() {
+      return isAdmin() || (isMember() && hasHostRole());
+    }
+
+    function validRoleAssignments(roles) {
+      return roles is list
+        && roles.size() <= 20
+        && (roles.size() == 0
+          || (exists(roleCatalogPath())
+            && roles.hasOnly(get(roleCatalogPath()).data.get('roles', []))));
     }
 
     function eventWritable(eventId) {
       let eventPath = /databases/$(database)/documents/events/$(eventId);
-      return eventExists(eventId) && get(eventPath).data.get('deleting', false) != true;
+      return eventExists(eventId)
+        && get(eventPath).data.get('archived', false) != true
+        && get(eventPath).data.get('deleting', false) != true;
     }
 
     function queueRevisionAdvanced(eventId) {
@@ -108,19 +139,28 @@ service cloud.firestore {
       allow get, list: if isMember();
       allow create: if isMember()
         && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['fullName', 'lastSeenAt', 'admin'])
-        && request.resource.data.keys().hasAll(['fullName', 'lastSeenAt'])
+        && request.resource.data.keys().hasOnly(['fullName', 'lastSeenAt', 'admin', 'roles'])
+        && request.resource.data.keys().hasAll(['fullName', 'lastSeenAt', 'roles'])
         && request.resource.data.fullName == getAfter(memberPath(uid)).data.fullName
         && request.resource.data.get('admin', false) == isAdmin()
+        && request.resource.data.roles == []
         && request.resource.data.lastSeenAt == request.time;
-      allow update: if isMember()
+      allow update: if (isMember()
         && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['fullName', 'lastSeenAt', 'admin'])
+        && request.resource.data.keys().hasOnly(['fullName', 'lastSeenAt', 'admin', 'roles'])
         && request.resource.data.keys().hasAll(['fullName', 'lastSeenAt'])
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'lastSeenAt', 'admin'])
         && request.resource.data.get('admin', false) == isAdmin()
         && request.resource.data.fullName == getAfter(memberPath(uid)).data.fullName
-        && request.resource.data.lastSeenAt == request.time;
+        && request.resource.data.lastSeenAt == request.time
+        && request.resource.data.get('roles', []) == resource.data.get('roles', []))
+        || (isAdmin()
+          && request.resource.data.keys().hasOnly(['fullName', 'lastSeenAt', 'admin', 'roles'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['roles'])
+          && request.resource.data.fullName == resource.data.fullName
+          && request.resource.data.get('admin', false) == resource.data.get('admin', false)
+          && request.resource.data.get('lastSeenAt', null) == resource.data.get('lastSeenAt', null)
+          && validRoleAssignments(request.resource.data.roles));
       allow delete: if false;
     }
 
@@ -146,7 +186,7 @@ service cloud.firestore {
     match /events/{eventId} {
       allow get, list: if isMember();
       allow create: if isAdmin()
-        && request.resource.data.keys().hasOnly(['title', 'venue', 'date', 'start', 'startAt', 'queueRevision', 'timeline', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasOnly(['title', 'venue', 'date', 'start', 'startAt', 'archived', 'queueRevision', 'timeline', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
         && request.resource.data.get('title', '') is string
         && request.resource.data.title.size() > 0
         && request.resource.data.title.size() <= 100
@@ -155,6 +195,7 @@ service cloud.firestore {
         && request.resource.data.get('date', '') is string
         && request.resource.data.get('start', '') is string
         && request.resource.data.startAt is timestamp
+        && request.resource.data.get('archived', false) == false
         && request.resource.data.queueRevision == 0
         && validTimeline(request.resource.data.timeline)
         && request.resource.data.createdAt == request.time
@@ -162,8 +203,7 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time
         && request.resource.data.updatedBy == request.auth.uid;
       allow update: if isMember()
-        && resource.data.get('deleting', false) != true
-        && request.resource.data.keys().hasOnly(['title', 'venue', 'date', 'start', 'startAt', 'status', 'currentItemId', 'currentStartedAt', 'currentElapsedSeconds', 'timelinePositionSeconds', 'queueRevision', 'timeline', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deleting'])
+        && request.resource.data.keys().hasOnly(['title', 'venue', 'date', 'start', 'startAt', 'status', 'currentItemId', 'currentStartedAt', 'currentElapsedSeconds', 'timelinePositionSeconds', 'archived', 'archivedAt', 'archivedBy', 'queueRevision', 'timeline', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deleting'])
         && request.resource.data.get('title', '') is string
         && request.resource.data.title.size() > 0
         && request.resource.data.title.size() <= 100
@@ -176,18 +216,28 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time
         && request.resource.data.updatedBy == request.auth.uid
-        && (request.resource.data.diff(resource.data).affectedKeys().hasAny(['deleting'])
+        && (request.resource.data.diff(resource.data).affectedKeys().hasAny(['archived', 'archivedAt', 'archivedBy'])
           ? (isAdmin()
-            && request.resource.data.get('deleting', false) == true
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting', 'updatedAt', 'updatedBy']))
-          : request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'venue', 'date', 'start', 'startAt', 'queueRevision', 'timeline', 'updatedAt', 'updatedBy']))
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['timeline']) || validTimeline(request.resource.data.timeline))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived', 'archivedAt', 'archivedBy', 'updatedAt', 'updatedBy', 'deleting'])
+            && request.resource.data.archived is bool
+            && request.resource.data.get('deleting', false) == false
+            && (request.resource.data.archived == true
+              ? (request.resource.data.archivedAt == request.time && request.resource.data.archivedBy == request.auth.uid)
+              : (request.resource.data.archivedAt == null && request.resource.data.archivedBy == null)))
+          : (resource.data.get('archived', false) != true
+            && resource.data.get('deleting', false) != true
+            && request.resource.data.get('deleting', false) == resource.data.get('deleting', false)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'venue', 'date', 'start', 'startAt', 'queueRevision', 'timeline', 'updatedAt', 'updatedBy'])))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['timeline'])
+          || (canHost()
+            && validTimeline(request.resource.data.timeline)
+            && request.resource.data.timeline.commandRevision == resource.data.timeline.commandRevision + 1))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['queueRevision'])
           || (request.resource.data.queueRevision is int && request.resource.data.queueRevision == resource.data.get('queueRevision', 0) + 1));
-      allow delete: if isAdmin() && eventDeleting(eventId);
+      allow delete: if false;
 
       match /items/{itemId} {
-        allow read: if isMember() && eventExists(eventId);
+        allow read: if isMember() && eventReadable(eventId);
         allow create: if isMember()
           && eventWritable(eventId)
           && queueRevisionAdvanced(eventId)
@@ -225,12 +275,11 @@ service cloud.firestore {
           && request.resource.data.order >= 0
           && request.resource.data.order <= 399
           && validColor(request.resource.data.get('color', '#59616c'));
-        allow delete: if (isMember() && eventWritable(eventId) && queueRevisionAdvanced(eventId))
-          || (isAdmin() && eventDeleting(eventId));
+        allow delete: if isMember() && eventWritable(eventId) && queueRevisionAdvanced(eventId);
 
         match /notes/{noteId} {
           allow read: if isMember()
-            && eventExists(eventId)
+            && eventReadable(eventId)
             && (isAdmin()
               || resource.data.get('department', '') in ['ALL', 'HELI', 'VALGUS', 'VIDEO', 'MUU']
               || resource.data.get('audience', '') in ['all', 'sound', 'lighting', 'video']);
@@ -255,13 +304,12 @@ service cloud.firestore {
             && request.resource.data.get('authorId', '') == resource.data.get('authorId', '')
             && request.resource.data.get('author', '') == resource.data.get('author', '')
             && request.resource.data.updatedAt == request.time;
-          allow delete: if (isMember() && eventWritable(eventId))
-            || (isAdmin() && eventDeleting(eventId));
+          allow delete: if isMember() && eventWritable(eventId);
         }
       }
 
       match /messages/{messageId} {
-        allow read: if isMember() && eventExists(eventId) && resource.data.get('audience', 'all') == 'all';
+        allow read: if isMember() && eventReadable(eventId) && resource.data.get('audience', 'all') == 'all';
         allow create: if isMember()
           && eventWritable(eventId)
         && request.resource.data.keys().hasOnly(['body', 'audience', 'author', 'authorId', 'createdAt', 'important'])
@@ -280,14 +328,32 @@ service cloud.firestore {
           && request.resource.data.get('body', '') is string
           && request.resource.data.body.size() > 0
           && request.resource.data.body.size() <= 1200;
-        allow delete: if (isMember() && eventWritable(eventId) && resource.data.authorId == request.auth.uid)
-          || (isAdmin() && eventDeleting(eventId));
+        allow delete: if isMember() && eventWritable(eventId) && resource.data.authorId == request.auth.uid;
       }
     }
 
     match /users/{uid} { allow read, write: if false; }
     match /settings/{settingId} {
-      allow read: if settingId == 'adminControl' && isMember();
+      allow read: if (settingId == 'adminControl' || settingId == 'roles') && isMember();
+      allow create: if settingId == 'roles'
+        && isAdmin()
+        && request.resource.data.keys().hasOnly(['roles', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['roles', 'updatedAt', 'updatedBy'])
+        && request.resource.data.roles is list
+        && request.resource.data.roles.size() <= 20
+        && !request.resource.data.roles.hasAny(['Admin'])
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow update: if settingId == 'roles'
+        && isAdmin()
+        && request.resource.data.keys().hasOnly(['roles', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['roles', 'updatedAt', 'updatedBy'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['roles', 'updatedAt', 'updatedBy'])
+        && request.resource.data.roles is list
+        && request.resource.data.roles.size() <= 20
+        && !request.resource.data.roles.hasAny(['Admin'])
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
       allow create: if settingId == 'adminControl'
         && isAdmin()
         && request.resource.data.keys().hasOnly(['logoutRevision', 'issuedBy', 'issuedAt'])

@@ -1,10 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Queue - Firebase Rules
+title CueDeck - Firebase Rules
 
 echo ========================================
-echo   Queue - Firestore rules deployment
+echo   CueDeck - Firestore rules deployment
 echo ========================================
 echo.
 

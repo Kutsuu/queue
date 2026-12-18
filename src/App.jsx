@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Settings2 } from 'lucide-react'
 import { getIdTokenResult, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import {
-  Timestamp, addDoc, collection, deleteDoc, doc, getDocs, limit, onSnapshot,
+  Timestamp, addDoc, collection, deleteDoc, doc, limit, onSnapshot,
   orderBy, or, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { onValue, ref } from 'firebase/database'
@@ -57,32 +57,6 @@ function getEventStartMs(event) {
   return dateTimeInZone(event.date, event.start)?.getTime() ?? null
 }
 
-async function deleteCollectionInBatches(database, collectionReference) {
-  const pageSize = 450
-  while (true) {
-    const page = await getDocs(query(collectionReference, limit(pageSize)))
-    if (page.empty) return
-    const batch = writeBatch(database)
-    page.docs.forEach(snapshot => batch.delete(snapshot.ref))
-    await batch.commit()
-    if (page.size < pageSize) return
-  }
-}
-
-async function deleteItemsAndNotes(database, eventId) {
-  const itemsRef = collection(database, 'events', eventId, 'items')
-  while (true) {
-    const page = await getDocs(query(itemsRef, limit(450)))
-    if (page.empty) return
-    for (const item of page.docs) {
-      await deleteCollectionInBatches(database, collection(item.ref, 'notes'))
-    }
-    const batch = writeBatch(database)
-    page.docs.forEach(item => batch.delete(item.ref))
-    await batch.commit()
-  }
-}
-
 function getMemberError(error) {
   if (error?.code === 'permission-denied') return 'Firebase Rules keelas liikmeinfo laadimise. Kontrolli Firestore Rules reegleid ja seda, kas UID on kirjas memberRevocations/{UID} loendis.'
   if (error?.code === 'unavailable') return 'Firebase pole hetkel kättesaadav. Kontrolli internetiühendust ja proovi uuesti.'
@@ -106,7 +80,7 @@ async function createOwnMemberProfile(database, account, fullName) {
     return true
   })
   if (created) {
-    try { await setDoc(directoryRef, { fullName: fullName.trim(), lastSeenAt: serverTimestamp(), admin: false }) }
+    try { await setDoc(directoryRef, { fullName: fullName.trim(), lastSeenAt: serverTimestamp(), admin: false, roles: [] }) }
     catch { /* Presence publication will retry after membership is established. */ }
   }
   return created
@@ -187,7 +161,8 @@ function validateQueueRows(items) {
 
 function ScreenWakeLock({ children }) {
   const wakeLockRef = useRef(null)
-  const [unavailable, setUnavailable] = useState(false)
+  const wakeLockRequestRef = useRef(null)
+  const [wakeLockState, setWakeLockState] = useState('requesting')
 
   useEffect(() => {
     let active = true
@@ -195,7 +170,7 @@ function ScreenWakeLock({ children }) {
     const requestWakeLock = async () => {
       if (!active || document.visibilityState !== 'visible' || requesting) return
       if (typeof navigator.wakeLock?.request !== 'function') {
-        setUnavailable(true)
+        setWakeLockState('unsupported')
         return
       }
       if (wakeLockRef.current && !wakeLockRef.current.released) return
@@ -208,33 +183,76 @@ function ScreenWakeLock({ children }) {
           return
         }
         wakeLockRef.current = sentinel
-        setUnavailable(false)
+        setWakeLockState('active')
         sentinel.addEventListener('release', () => {
           if (wakeLockRef.current === sentinel) wakeLockRef.current = null
-          if (active && document.visibilityState === 'visible') setUnavailable(true)
+          if (active && document.visibilityState === 'visible') setWakeLockState('retry')
         }, { once: true })
-      } catch {
-        if (active) setUnavailable(true)
+      } catch (error) {
+        if (active) setWakeLockState(error?.name === 'NotSupportedError' ? 'unsupported' : 'retry')
       } finally {
         requesting = false
       }
     }
+    wakeLockRequestRef.current = () => {
+      setWakeLockState('requesting')
+      void requestWakeLock()
+    }
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') void requestWakeLock()
     }
+    const handleUserActivation = event => {
+      if (!event.isTrusted || document.visibilityState !== 'visible') return
+      if (wakeLockRef.current && !wakeLockRef.current.released) return
+      void requestWakeLock()
+    }
+    let resizeFrame = 0
+    let viewportTimer = 0
+    const updateViewportHeight = () => {
+      window.cancelAnimationFrame(resizeFrame)
+      resizeFrame = window.requestAnimationFrame(() => {
+        const height = Math.round(window.visualViewport?.height || window.innerHeight)
+        if (height > 0) document.documentElement.style.setProperty('--q-viewport-height', `${height}px`)
+      })
+    }
+    const handleViewportChange = () => {
+      updateViewportHeight()
+      window.clearTimeout(viewportTimer)
+      viewportTimer = window.setTimeout(updateViewportHeight, 220)
+    }
 
     void requestWakeLock()
+    updateViewportHeight()
     document.addEventListener('visibilitychange', handleVisibilityChange)
+    document.addEventListener('pointerdown', handleUserActivation, { passive: true })
+    document.addEventListener('keydown', handleUserActivation)
+    window.addEventListener('resize', handleViewportChange, { passive: true })
+    window.addEventListener('orientationchange', handleViewportChange, { passive: true })
+    window.screen?.orientation?.addEventListener?.('change', handleViewportChange)
+    window.visualViewport?.addEventListener('resize', handleViewportChange, { passive: true })
     return () => {
       active = false
       document.removeEventListener('visibilitychange', handleVisibilityChange)
+      document.removeEventListener('pointerdown', handleUserActivation)
+      document.removeEventListener('keydown', handleUserActivation)
+      window.removeEventListener('resize', handleViewportChange)
+      window.removeEventListener('orientationchange', handleViewportChange)
+      window.screen?.orientation?.removeEventListener?.('change', handleViewportChange)
+      window.visualViewport?.removeEventListener('resize', handleViewportChange)
+      window.clearTimeout(viewportTimer)
+      window.cancelAnimationFrame(resizeFrame)
+      wakeLockRequestRef.current = null
       const sentinel = wakeLockRef.current
       wakeLockRef.current = null
       if (sentinel && !sentinel.released) void sentinel.release().catch(() => {})
     }
   }, [])
 
-  return <>{children}{unavailable && <div className="q-wake-lock-warning" role="status">Queue ei saanud ekraani ärkvel hoidmise luba.</div>}</>
+  const wakeLockWarning = wakeLockState === 'unsupported' || wakeLockState === 'retry'
+  return <>{children}{wakeLockWarning && <div className="q-wake-lock-warning" role="status" aria-live="polite">
+    <span>{wakeLockState === 'unsupported' ? 'See brauser ei toeta ekraani ärkvel hoidmist. Uuenda iPadOS-i või Safari versiooni.' : 'Ekraan võib lukustuda. Puuduta uuesti proovimiseks.'}</span>
+    {wakeLockState === 'retry' && <button className="q-wake-lock-retry" type="button" onClick={() => wakeLockRequestRef.current?.()}>Proovi uuesti</button>}
+  </div>}</>
 }
 
 function App() {
@@ -247,6 +265,13 @@ function QueueApplication() {
   const [member, setMember] = useState(null)
   const [directoryMembers, setDirectoryMembers] = useState([])
   const [directoryError, setDirectoryError] = useState('')
+  const [directoryReady, setDirectoryReady] = useState(false)
+  const [roleCatalog, setRoleCatalog] = useState(['Host'])
+  const [roleCatalogExists, setRoleCatalogExists] = useState(false)
+  const [roleCatalogReady, setRoleCatalogReady] = useState(false)
+  const [roleCatalogError, setRoleCatalogError] = useState('')
+  const [roleCatalogBusy, setRoleCatalogBusy] = useState(false)
+  const [roleBusyUid, setRoleBusyUid] = useState('')
   const [membership, setMembership] = useState('loading')
   const [membershipRetry, setMembershipRetry] = useState(0)
   const [memberError, setMemberError] = useState('')
@@ -276,7 +301,7 @@ function QueueApplication() {
   const [noteBusy, setNoteBusy] = useState(false)
   const [bugReportBusy, setBugReportBusy] = useState(false)
   const [logoutBusy, setLogoutBusy] = useState(false)
-  const [deletingEventId, setDeletingEventId] = useState('')
+  const [archivingEventId, setArchivingEventId] = useState('')
   const [clockNow, setClockNow] = useState(Date.now())
   const [clockOffset, setClockOffset] = useState(null)
   const [clockError, setClockError] = useState('')
@@ -291,6 +316,9 @@ function QueueApplication() {
   const presencePublicationRef = useRef({ uid: '', at: 0 })
   const networkOnline = online && (!realtimeDb || firebaseConnected)
   const isAdmin = user?.uid === ADMIN_UID && member?.admin === true
+  const currentDirectoryEntry = directoryMembers.find(person => person.uid === user?.uid)
+  const canHost = isAdmin || (Array.isArray(currentDirectoryEntry?.roles) && currentDirectoryEntry.roles.includes('Host'))
+  const activeEvents = useMemo(() => events.filter(event => event.archived !== true && (isAdmin || event.deleting !== true)), [events, isAdmin])
 
   const beginOperation = useCallback(() => {
     if (operationBusyRef.current) return false
@@ -305,9 +333,10 @@ function QueueApplication() {
   }, [])
 
   const setMode = useCallback(next => {
+    if (next === 'host' && !canHost) return
     setModeState(next)
     try { localStorage.setItem('queue-mode', next) } catch { /* Storage is optional. */ }
-  }, [])
+  }, [canHost])
 
   const toggleNoteFilter = useCallback(department => {
     if (!NOTE_FILTER_DEPARTMENTS.includes(department)) return
@@ -325,6 +354,21 @@ function QueueApplication() {
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToast(''), 2800)
   }, [])
+
+  function canEditLiveQueue() {
+    const timelineState = eventDoc?.timeline || event?.timeline
+    if (timelineState?.itemId && !canHost) {
+      showToast('Aktiivse ajatelje järjekorda saavad muuta Admin ja Host rolliga liikmed.')
+      return false
+    }
+    return true
+  }
+
+  useEffect(() => {
+    if (mode !== 'host' || !directoryReady || canHost) return
+    setMode('production')
+    showToast('Host vaade on mõeldud ainult Adminile ja Host rolliga liikmetele.')
+  }, [mode, directoryReady, canHost, setMode, showToast])
 
   useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current) }, [])
 
@@ -430,22 +474,47 @@ function QueueApplication() {
   }, [membership, user?.uid])
 
   useEffect(() => {
-    const directoryNeeded = mode === 'settings' || mode === 'production' || mode === 'host'
+    const directoryNeeded = mode === 'settings' || mode === 'production' || mode === 'host' || mode === 'edit'
     if (!db || membership !== 'allowed' || !user || !directoryNeeded) {
       setDirectoryMembers([])
       setDirectoryError('')
+      setDirectoryReady(false)
       return undefined
     }
+    setDirectoryReady(false)
     const stop = onSnapshot(collection(db, 'memberDirectory'), snapshot => {
       setDirectoryMembers(snapshot.docs.map(entry => ({ uid: entry.id, ...entry.data() })))
       setDirectoryError('')
+      setDirectoryReady(true)
     }, error => {
       setDirectoryError(error?.code === 'permission-denied'
         ? 'Liikmete loendi laadimine keelati. Uuenda Firestore Rules.'
         : 'Liikmete loendi laadimine ebaõnnestus.')
+      setDirectoryReady(true)
     })
     return stop
   }, [membership, user?.uid, mode])
+
+  useEffect(() => {
+    if (!db || membership !== 'allowed' || !user) {
+      setRoleCatalog(['Host'])
+      setRoleCatalogExists(false)
+      setRoleCatalogReady(false)
+      setRoleCatalogError('')
+      return undefined
+    }
+    const stop = onSnapshot(doc(db, 'settings', 'roles'), snapshot => {
+      const roles = snapshot.exists() ? snapshot.data().roles : ['Host']
+      setRoleCatalog(Array.isArray(roles) ? [...new Set(roles.filter(role => typeof role === 'string' && role.trim()))] : ['Host'])
+      setRoleCatalogExists(snapshot.exists())
+      setRoleCatalogReady(true)
+      setRoleCatalogError('')
+    }, error => {
+      setRoleCatalogReady(true)
+      setRoleCatalogError(error?.code === 'permission-denied' ? 'Rollide laadimine keelati. Uuenda Firestore Rules.' : 'Rollide laadimine ebaõnnestus.')
+    })
+    return stop
+  }, [membership, user?.uid])
 
   useEffect(() => {
     if (!db || membership !== 'allowed' || !user || !member || !networkOnline) return undefined
@@ -459,7 +528,13 @@ function QueueApplication() {
       if (writing || !navigator.onLine || Date.now() - publication.at < PRESENCE_HEARTBEAT_MS) return
       writing = true
       try {
-        await setDoc(directoryRef, { fullName: member.fullName, lastSeenAt: serverTimestamp(), admin: member.admin === true }, { merge: true })
+        const presence = { fullName: member.fullName, lastSeenAt: serverTimestamp(), admin: member.admin === true }
+        try {
+          await updateDoc(directoryRef, presence)
+        } catch (error) {
+          if (error?.code !== 'not-found') throw error
+          await setDoc(directoryRef, { ...presence, roles: [] })
+        }
         publication.at = Date.now()
       } catch {
         // Presence is secondary to show control; do not block the production view.
@@ -575,9 +650,9 @@ function QueueApplication() {
 
   useEffect(() => {
     if (!eventsReady) return
-    if (!events.length) { if (eventId) setEventId(''); return }
-    if (!eventId || !events.some(item => item.id === eventId)) setEventId(events[0].id)
-  }, [events, eventId, eventsReady])
+    if (!activeEvents.length) { if (eventId) setEventId(''); return }
+    if (!eventId || !activeEvents.some(item => item.id === eventId)) setEventId(activeEvents[0].id)
+  }, [activeEvents, eventId, eventsReady])
 
   useEffect(() => {
     if (!db || membership !== 'allowed' || !eventId) {
@@ -747,7 +822,7 @@ function QueueApplication() {
         const revision = Math.max(0, Number(snapshot.data()?.logoutRevision) || 0) + 1
         transaction.set(controlRef, { logoutRevision: revision, issuedBy: user.uid, issuedAt: serverTimestamp() })
       })
-      showToast('Teiste kasutajate Queue seanssidele saadeti väljalogimise käsk.')
+      showToast('Teiste kasutajate CueDecki seanssidele saadeti väljalogimise käsk.')
       return true
     } catch (error) {
       showToast(error.code === 'permission-denied' ? 'Firebase Rules ei luba seda administraatorikäsku.' : 'Väljalogimise käsku ei saanud saata.')
@@ -876,6 +951,7 @@ function QueueApplication() {
         date,
         start,
         startAt: Timestamp.fromDate(startAtDate),
+        archived: false,
         queueRevision: 0,
         timeline: { status: 'scheduled', itemId: null, positionMs: 0, anchorAt: null, firstStartedAt: null, autoContinue: false, commandRevision: 0, updatedAt: serverTimestamp(), updatedBy: user.uid },
         createdAt: serverTimestamp(),
@@ -900,43 +976,27 @@ function QueueApplication() {
     } finally { finishOperation() }
   }
 
-  async function deleteEvent(targetEvent) {
-    if (!db || !user || !isAdmin || !targetEvent?.id || !networkOnline || deletingEventId) return false
+  async function archiveEvent(targetEvent, archived) {
+    if (!db || !user || !isAdmin || !targetEvent?.id || !networkOnline || archivingEventId) return false
+    if ((targetEvent.archived === true) === archived) return true
     const targetId = targetEvent.id
-    const eventRef = doc(db, 'events', targetId)
-    setDeletingEventId(targetId)
+    setArchivingEventId(targetId)
     try {
-      let eventExists = true
-      await runTransaction(db, async transaction => {
-        const snapshot = await transaction.get(eventRef)
-        if (!snapshot.exists()) { eventExists = false; return }
-        if (snapshot.data().deleting === true) return
-        transaction.update(eventRef, { deleting: true, updatedAt: serverTimestamp(), updatedBy: user.uid })
+      await updateDoc(doc(db, 'events', targetId), {
+        archived,
+        archivedAt: archived ? serverTimestamp() : null,
+        archivedBy: archived ? user.uid : null,
+        ...(targetEvent.deleting === true ? { deleting: false } : {}),
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
       })
-      if (!eventExists) {
-        showToast('Üritus on juba kustutatud.')
-        return true
-      }
-      const itemsRef = collection(db, 'events', targetId, 'items')
-      await deleteItemsAndNotes(db, targetId)
-      await deleteCollectionInBatches(db, collection(db, 'events', targetId, 'messages'))
-      await deleteCollectionInBatches(db, itemsRef)
-      await deleteDoc(eventRef)
-      if (eventId === targetId) {
-        setEventId('')
-        setEventDoc(null)
-        setItems([])
-        setItemsReady(false)
-      }
-      showToast('Üritus ja selle sisu kustutati.')
+      if (archived && eventId === targetId) setEventId('')
+      showToast(archived ? 'Üritus teisaldati arhiivi.' : 'Üritus taastati arhiivist.')
       return true
     } catch (error) {
-      const message = error.code === 'permission-denied'
-        ? 'Firebase Rules ei lubanud üritust kustutada. Kontrolli Admini välja ja Rules’i.'
-        : 'Ürituse kustutamine jäi pooleli. Üritus on muudatuste eest lukus; proovi kustutamist uuesti.'
-      showToast(message)
+      showToast(error.code === 'permission-denied' ? 'Firebase Rules ei luba üritust arhiveerida või taastada. Uuenda Firestore Rules.' : 'Ürituse arhiveerimine või taastamine ebaõnnestus.')
       return false
-    } finally { setDeletingEventId('') }
+    } finally { setArchivingEventId('') }
   }
 
   async function saveNote(item, note, values) {
@@ -1035,8 +1095,52 @@ function QueueApplication() {
     }
   }
 
+  async function saveRoleCatalog(nextRoles) {
+    if (!db || !user || !isAdmin || !networkOnline || !roleCatalogReady || roleCatalogError || roleCatalogBusy) return false
+    const roles = [...new Set(nextRoles.map(value => String(value || '').trim()).filter(Boolean))]
+    if (roles.length > 20 || roles.some(role => role.length > 32 || role.toLocaleLowerCase('et') === 'admin')) {
+      showToast('Lisa kuni 20 rolli; rolli nimi võib olla kuni 32 märki. Admin on eraldi õigus.')
+      return false
+    }
+    const removedAssignedRole = roleCatalog.find(role => !roles.includes(role) && directoryMembers.some(person => person.roles?.includes(role)))
+    if (removedAssignedRole) {
+      showToast(`Eemalda roll „${removedAssignedRole}” liikmetelt enne selle rolli kustutamist.`)
+      return false
+    }
+    setRoleCatalogBusy(true)
+    try {
+      await setDoc(doc(db, 'settings', 'roles'), { roles, updatedAt: serverTimestamp(), updatedBy: user.uid }, { merge: true })
+      setRoleCatalog(roles)
+      setRoleCatalogExists(true)
+      setRoleCatalogError('')
+      showToast('Rollid salvestati.')
+      return true
+    } catch (error) {
+      setRoleCatalogError(error.code === 'permission-denied' ? 'Firebase Rules ei luba rolle muuta. Uuenda Firestore Rules.' : 'Rollide salvestamine ebaõnnestus.')
+      return false
+    } finally { setRoleCatalogBusy(false) }
+  }
+
+  async function setMemberRoles(uid, nextRoles) {
+    if (!db || !user || !isAdmin || !networkOnline || !roleCatalogReady || roleCatalogError || !uid || roleBusyUid) return false
+    const roles = [...new Set(nextRoles.map(value => String(value || '').trim()).filter(Boolean))]
+    if (roles.length > 20 || roles.some(role => !roleCatalog.includes(role))) return false
+    setRoleBusyUid(uid)
+    try {
+      if (!roleCatalogExists) {
+        await setDoc(doc(db, 'settings', 'roles'), { roles: roleCatalog, updatedAt: serverTimestamp(), updatedBy: user.uid }, { merge: true })
+        setRoleCatalogExists(true)
+      }
+      await updateDoc(doc(db, 'memberDirectory', uid), { roles })
+      return true
+    } catch (error) {
+      showToast(error.code === 'permission-denied' ? 'Firebase Rules ei luba liikme rolle muuta. Uuenda Firestore Rules.' : 'Liikme rollide salvestamine ebaõnnestus.')
+      return false
+    } finally { setRoleBusyUid('') }
+  }
+
   async function saveItem(itemId, values) {
-    if (!db || !user) return false
+    if (!db || !user || !canEditLiveQueue()) return false
     const title = String(values.title || '').trim()
     const duration = String(values.duration || '').trim()
     if (!isSceneChangeItem(items.find(item => item.id === itemId)) && !title) { showToast('Esinemise pealkiri on kohustuslik.'); return false }
@@ -1081,7 +1185,7 @@ function QueueApplication() {
   }
 
   async function saveQueueItems(updates, additions = []) {
-    if (!db || !user || !eventId || (!updates.length && !additions.length)) return false
+    if (!db || !user || !eventId || !canEditLiveQueue() || (!updates.length && !additions.length)) return false
     if (items.length + additions.length > MAX_QUEUE_ITEMS) {
       showToast(`Järjekorras saab olla kuni ${MAX_QUEUE_ITEMS} rida.`)
       return false
@@ -1177,7 +1281,7 @@ function QueueApplication() {
   }
 
   async function addQueueItem(values, requestedIndex = items.length) {
-    if (!db || !user) return false
+    if (!db || !user || !canEditLiveQueue()) return false
     const isTransition = values.type === 'scene-change'
     const newItem = {
       title: isTransition ? 'Lava vahetus' : String(values.title || '').trim(),
@@ -1235,7 +1339,7 @@ function QueueApplication() {
   }
 
   async function deleteItem(itemId) {
-    if (!db || !user) return false
+    if (!db || !user || !canEditLiveQueue()) return false
     const rowIndex = items.findIndex(item => item.id === itemId)
     if (rowIndex < 0) return false
     const state = deriveTimeline(eventDoc || event, items, serverNow)
@@ -1294,7 +1398,7 @@ function QueueApplication() {
   }
 
   async function moveItem(itemId, targetId) {
-    if (!db || !user || itemId === targetId) return false
+    if (!db || !user || itemId === targetId || !canEditLiveQueue()) return false
     const eventRef = doc(db, 'events', eventId)
     const refs = items.map(item => doc(db, 'events', eventId, 'items', item.id))
     const revision = eventId === queueRevisionRef.current.eventId ? queueRevisionRef.current.revision : Number(event?.queueRevision) || 0
@@ -1342,25 +1446,26 @@ function QueueApplication() {
     ? 'Serverikella sünkroonimine puudub. Lisa Firebase Realtime Database URL.'
     : clockError || (clockOffset === null ? 'Serverikell laeb…' : '')
   const hostClockReady = isServerClockConfigured && clockOffset !== null && !clockError
+  const activeMode = mode === 'host' && !canHost ? 'production' : mode
 
-  if (!authReady) return <main className="q-auth-screen"><section className="q-auth-card"><QueueMarkPlaceholder/>Queue laadib…</section></main>
+  if (!authReady) return <main className="q-auth-screen"><section className="q-auth-card"><QueueMarkPlaceholder/>CueDeck laadib…</section></main>
   if (!user) return <AuthScreen configured={isFirebaseConfigured} busy={authBusy} error={authError} notice={authNotice} onLogin={handleLogin} onReset={handlePasswordReset}/>
   if (membership === 'loading' || membership === 'provisioning') return <main className="q-auth-screen"><section className="q-auth-card"><QueueMarkPlaceholder/>{membership === 'provisioning' ? 'Loon kasutajaprofiili…' : 'Kontrollin ligipääsu…'}</section></main>
   if (membership === 'error') return <AccessScreen status="error" error={memberError} onRetry={() => { setMemberError(''); setMembershipRetry(value => value + 1) }} onSignOut={logout}/>
   if (membership === 'profile-setup') return <MemberSetupScreen email={user.email} busy={false} error={profileError} onCreate={handleCreateMemberProfile} onSignOut={logout}/>
   if (membership !== 'allowed') return <AccessScreen status={membership} onRetry={() => { setMemberError(''); setMembershipRetry(value => value + 1) }} onSignOut={logout}/>
 
-  if (mode === 'timer') return <CountdownView items={items} timeline={timeline} offline={!networkOnline} onExit={() => setMode('production')}/>
+  if (activeMode === 'timer') return <CountdownView items={items} timeline={timeline} offline={!networkOnline} onExit={() => setMode('production')}/>
 
-  return <AppShell mode={mode} setMode={setMode} onOpenSettings={() => setMode('settings')}>
+  return <AppShell mode={activeMode} setMode={setMode} canHost={canHost} onOpenSettings={() => setMode('settings')}>
     {!networkOnline && <div className="q-offline-alert" role="alert">Internetiühendus katkes. Sõnumite saatmine ja Host’i juhtimine on peatatud.</div>}
     {eventsError && <div className="q-banner" role="alert">{eventsError}</div>}
     {itemsError && <div className="q-banner" role="alert">{itemsError}</div>}
     {notesError && <div className="q-banner" role="alert">{notesError}</div>}
-    {mode === 'settings' ? <SettingsPage events={events} selectedEventId={eventId} member={member} isAdmin={isAdmin} directoryMembers={directoryMembers} directoryError={directoryError} networkOnline={networkOnline} logoutBusy={logoutBusy} deletingEventId={deletingEventId} onSelectEvent={id => { setEventId(id); setMode('production') }} onCreateEvent={() => { setEventDialogError(''); setShowCreateEvent(true) }} onDeleteEvent={deleteEvent} onLogoutOtherUsers={logoutOtherUsers} onSignOut={logout} onSaveProfile={saveMemberSettings} onSendBugReport={sendBugReport} bugReportBusy={bugReportBusy}/> : !event ? <section className="q-empty-workspace"><h1>{eventsReady ? 'Tööruumi pole valitud' : 'Laen tööruume…'}</h1>{eventsReady && <button className="q-button q-button--primary" onClick={() => setMode('settings')}><Settings2 size={15}/>Ava tööruumid</button>}</section> : mode === 'edit' ? <QueueEditor event={eventDoc || event} items={items} notesByItem={allNotesByItem} noteBusy={noteBusy} onAddNote={item => setNoteItem({ item, note: null })} onEditNote={(item, note) => setNoteItem({ item, note })} onDeleteNote={deleteNote} queueRevision={event.queueRevision} onSaveItem={saveItem} onSaveItems={saveQueueItems} onDeleteItem={deleteItem} onMoveItem={moveItem} onAddItem={addQueueItem} onSaveEvent={saveEvent}/> : (mode === 'production' || mode === 'host') ? (
+    {activeMode === 'settings' ? <SettingsPage events={events} selectedEventId={eventId} member={member} isAdmin={isAdmin} directoryMembers={directoryMembers} directoryError={directoryError} networkOnline={networkOnline} logoutBusy={logoutBusy} archivingEventId={archivingEventId} roleCatalog={roleCatalog} roleCatalogReady={roleCatalogReady} roleCatalogError={roleCatalogError} roleCatalogBusy={roleCatalogBusy} roleBusyUid={roleBusyUid} onSelectEvent={id => { setEventId(id); setMode('production') }} onCreateEvent={() => { setEventDialogError(''); setShowCreateEvent(true) }} onArchiveEvent={archiveEvent} onSaveRoleCatalog={saveRoleCatalog} onSetMemberRoles={setMemberRoles} onLogoutOtherUsers={logoutOtherUsers} onSignOut={logout} onSaveProfile={saveMemberSettings} onSendBugReport={sendBugReport} bugReportBusy={bugReportBusy}/> : !event ? <section className="q-empty-workspace"><h1>{eventsReady ? 'Tööruumi pole valitud' : 'Laen tööruume…'}</h1>{eventsReady && <button className="q-button q-button--primary" onClick={() => setMode('settings')}><Settings2 size={15}/>Ava tööruumid</button>}</section> : activeMode === 'edit' ? <QueueEditor event={eventDoc || event} items={items} notesByItem={allNotesByItem} noteBusy={noteBusy} onAddNote={item => setNoteItem({ item, note: null })} onEditNote={(item, note) => setNoteItem({ item, note })} onDeleteNote={deleteNote} queueRevision={event.queueRevision} onSaveItem={saveItem} onSaveItems={saveQueueItems} onDeleteItem={deleteItem} onMoveItem={moveItem} onAddItem={addQueueItem} onSaveEvent={saveEvent}/> : (activeMode === 'production' || activeMode === 'host') ? (
       !itemsReady ? <div className="q-empty-workspace">Laen järjekorda…</div> : <>
         <ProductionView
-          mode={mode}
+          mode={activeMode}
           event={eventDoc || event}
           items={items}
           timeline={timeline}
@@ -1382,20 +1487,20 @@ function QueueApplication() {
           onTogglePlay={() => commitTimelineAction('toggle')}
           onToggleAutoContinue={() => commitTimelineAction('auto')}
           onJumpSelected={() => commitTimelineAction('jump', selectedId)}
-          busy={operationBusy || !networkOnline || (mode === 'host' && !hostClockReady)}
+          busy={operationBusy || !networkOnline || (activeMode === 'host' && !hostClockReady)}
           networkOnline={networkOnline}
           clockWarning={clockWarning}
         />
       </>
     ) : null}
     {showCreateEvent && isAdmin && <CreateEventDialog onClose={() => { setShowCreateEvent(false); setEventDialogError('') }} onCreate={createEvent} busy={operationBusy} error={eventDialogError}/>}
-    {mode === 'edit' && noteItem && <NoteDialog key={`${noteItem.item.id}:${noteItem.note?.id || 'new'}`} item={noteItem.item} note={noteItem.note} onClose={() => setNoteItem(null)} onSave={values => saveNote(noteItem.item, noteItem.note, values)} busy={noteBusy} error=""/>}
+    {activeMode === 'edit' && noteItem && <NoteDialog key={`${noteItem.item.id}:${noteItem.note?.id || 'new'}`} item={noteItem.item} note={noteItem.note} onClose={() => setNoteItem(null)} onSave={values => saveNote(noteItem.item, noteItem.note, values)} busy={noteBusy} error=""/>}
     {toast && <div className="q-toast" role="status">{toast}</div>}
   </AppShell>
 }
 
 function QueueMarkPlaceholder() {
-  return <div className="q-brand"><span className="q-brand-mark">Q</span><strong>QUEUE</strong></div>
+  return <div className="q-brand"><span className="q-brand-mark">C</span><strong>CueDeck</strong></div>
 }
 
 export default App

@@ -1,13 +1,13 @@
-# Queue
+# CueDeck
 
-Queue on kooliürituste tehnilise tiimi ühine tööruum. Kasutajaliides on eesti keeles. Tootmiskeskkond töötab GitHub Pagesis, sisselogimine ja sündmuste andmed Firebase’is.
+CueDeck on kooliürituste tehnilise tiimi ühine tööruum. Kasutajaliides on eesti keeles. Tootmiskeskkond töötab GitHub Pagesis, sisselogimine ja sündmuste andmed Firebase’is.
 
 ## Ligipääsu mudel
 
 - Sisselogimine toimub e-posti ja parooliga. Google’i, Microsofti ja avaliku registreerimise nuppe pole.
-- Projekti omanik lisab kasutajad Firebase Authenticationisse. Esimesel sisselogimisel küsib Queue nime ning loob kasutaja enda `members/{UID}` dokumendi automaatselt.
-- Queue avab Firestore’i andmed ainult siis, kui kasutajal on aktiivne `members/{UID}` kirje.
-- Avalik registreerimine peab Firebase Authenticationis olema välja lülitatud. Kui see on sisse lülitatud, saab igaüks konto luua ja Queue liikmeks registreeruda.
+- Projekti omanik lisab kasutajad Firebase Authenticationisse. Esimesel sisselogimisel küsib CueDecki nime ning loob kasutaja enda `members/{UID}` dokumendi automaatselt.
+- CueDeck avab Firestore’i andmed ainult siis, kui kasutajal on aktiivne `members/{UID}` kirje.
+- Avalik registreerimine peab Firebase Authenticationis olema välja lülitatud. Kui see on sisse lülitatud, saab igaüks konto luua ja CueDecki liikmeks registreeruda.
 - Administraatoriroll kuulub ainult UID-le `VhZEoH20u5M6mzf6cEi6ZI3HgkR2`. Selle aktiveerimiseks lisa Firebase Console’is tema `members/{UID}` dokumendile käsitsi boolean-väli `admin: true`. Rakendus ei paku Admini määramist ega muutmist. Firestore Rules kontrollivad nii UID-d kui ka käsitsi määratud välja.
 - Ainult Admin saab sündmusi luua või kustutada. Sündmuse kustutamine eemaldab enne põhikirjet ka etteasted, märkmed ja vestluse.
 - Kasutaja nimi on vabatekst (kuni 120 märki) ja kuvatakse vestluses sõnumi autorina.
@@ -15,13 +15,13 @@ Queue on kooliürituste tehnilise tiimi ühine tööruum. Kasutajaliides on eest
 
 ## Firebase’i seadistamine
 
-Queue ei kasuta Cloud Functionse ega serveri saladusi. Firestore’i turvareeglid on andmetele ligipääsu peamine kontroll.
+CueDeck ei kasuta Cloud Functionse ega serveri saladusi. Firestore’i turvareeglid on andmetele ligipääsu peamine kontroll.
 
 1. **Authentication:** Firebase Console → Authentication → Sign-in method → jäta aktiivseks ainult **Email/Password**. Firebase Authenticationi seadetest lülita **Enable create (sign-up)** välja enne Firestore Rules’i kasutamist; keela ka anonüümne ja muud sisselogimise pakkujad, kui need on aktiveeritud. Hoia **Email enumeration protection** sees. Lisa Authorized domains loendisse `localhost`, `127.0.0.1` ja GitHub Pagesi domeen, näiteks `my-school.github.io`.
 
-2. **Firestorе:** olemasolev Euroopa Firestore’i andmebaas sobib. Queue kasutab sündmuste, esinemiste, märkmete ja vestluse jaoks Firestore’i.
+2. **Firestorе:** olemasolev Euroopa Firestore’i andmebaas sobib. CueDeck kasutab sündmuste, esinemiste, märkmete ja vestluse jaoks Firestore’i.
 
-3. **Realtime Database kella sünkroonimiseks:** loo Firebase Console’is Realtime Database Euroopa regioonis. Kopeeri andmebaasi URL kujul `https://PROJECT-default-rtdb.europe-west1.firebasedatabase.app`. Queue kasutab sealt ainult serverikella nihke väärtust; sündmuste andmed jäävad Firestore’i. Realtime Database’i turvareeglid keelavad rakendusel seal andmeid lugeda või muuta.
+3. **Realtime Database kella sünkroonimiseks:** loo Firebase Console’is Realtime Database Euroopa regioonis. Kopeeri andmebaasi URL kujul `https://PROJECT-default-rtdb.europe-west1.firebasedatabase.app`. CueDeck kasutab sealt ainult serverikella nihke väärtust; sündmuste andmed jäävad Firestore’i. Realtime Database’i turvareeglid keelavad rakendusel seal andmeid lugeda või muuta.
 
 4. **Lokaalne seadistus:** kopeeri näidisfail ja lisa Firebase Web Appi väärtused:
 
@@ -41,8 +41,8 @@ Firebase API key on avalik projektiseade koodis. Lisa .env.local faili Firebase 
 
 6. **Lisa kasutaja:**
    - Firebase Console → Authentication → Users → Add user. Kasuta kasutaja e-posti ja ajutist juhuslikku parooli; ära jaga seda parooli.
-   - Palu kasutajal Queue sisselogimislehel valida **Esimene kord või unustasid parooli?**. Firebase saadab lingi parooli seadistamiseks. Sama toiming sobib hiljem parooli taastamiseks.
-   - Esimesel sisselogimisel sisestab kasutaja nime, mida tiim tunneb. Queue loob tema UID alla Firestore’i `members/{UID}` dokumendi väljadega `email`, `fullName` ja `enabled: true`. Firestore’i dokumenti pole vaja käsitsi luua.
+   - Palu kasutajal CueDecki sisselogimislehel valida **Esimene kord või unustasid parooli?**. Firebase saadab lingi parooli seadistamiseks. Sama toiming sobib hiljem parooli taastamiseks.
+   - Esimesel sisselogimisel sisestab kasutaja nime, mida tiim tunneb. CueDeck loob tema UID alla Firestore’i `members/{UID}` dokumendi väljadega `email`, `fullName` ja `enabled: true`. Firestore’i dokumenti pole vaja käsitsi luua.
 
    Ligipääsu sulgemiseks määra olemasolevas `members/{UID}` dokumendis `enabled` väärtuseks `false` ja peata konto Firebase Authenticationis. Kui eemaldad liikme dokumendi, loo enne seda Firebase Console’is `memberRevocations/{UID}` dokument, näiteks väljaga `revokedAt` (timestamp). Selle UID-ga kasutaja ei saa enam profiili ise uuesti luua. Rakendus ei luba klientidel seda loendit lugeda ega muuta.
 
@@ -50,9 +50,9 @@ Firebase API key on avalik projektiseade koodis. Lisa .env.local faili Firebase 
 
 8. **Adminiõigused ja reeglite uuendamine:** lisa ainult UID `VhZEoH20u5M6mzf6cEi6ZI3HgkR2` dokumendile `members/{UID}` Firebase Console’is väli `admin` tüübiga **boolean** ja väärtusega `true`. Ära loo `admin` välja rakenduse kaudu. Seejärel avalda uued Firestore Rules käsuga `firebase.cmd deploy --only firestore:rules --project queue-8d556`. Ürituste loomine ja kustutamine on pärast Rules’i uuendamist ainult Adminile lubatud.
 
-   Admini väljalogimise käsk logib teised kasutajad Queue rakendusest välja kõigis avatud või uuesti ühenduvates Queue seanssides. See ei tühista Firebase Authenticationi refresh tokeneid ega logi kasutajat teistest rakendustest välja; selleks oleks vaja usaldatud serverit Firebase Admin SDK-ga.
+   Admini väljalogimise käsk logib teised kasutajad CueDecki rakendusest välja kõigis avatud või uuesti ühenduvates CueDecki seanssides. See ei tühista Firebase Authenticationi refresh tokeneid ega logi kasutajat teistest rakendustest välja; selleks oleks vaja usaldatud serverit Firebase Admin SDK-ga.
 
-9. **Versioonid:** rakenduse semantiline versioon on `package.json` failis ja avaldatud muudatuste ajalugu `CHANGELOG.md` failis. Uue versiooni jaoks uuenda mõlemat; Queue kuvab versiooni Sätted lehel.
+9. **Versioonid:** rakenduse semantiline versioon on `package.json` failis ja avaldatud muudatuste ajalugu `CHANGELOG.md` failis. Uue versiooni jaoks uuenda mõlemat; CueDeck kuvab versiooni Sätted lehel.
 
 ## Kohalik käivitamine
 
@@ -63,7 +63,7 @@ npm ci
 npm run dev
 ```
 
-või käivita `python run_local.py` või Windowsis `start_queue.bat`. Ava Vite’i näidatud aadress, tavaliselt `http://127.0.0.1:5173/`.
+või käivita `python run_local.py` või Windowsis `start_cuedeck.bat`. Ava Vite’i näidatud aadress, tavaliselt `http://127.0.0.1:5173/`.
 
 ## Režiimid
 
@@ -97,6 +97,6 @@ Enne GitHub Pages'is avaldamist:
 - Firebase Console -> Security -> App Check -> APIs: vali Cloud Firestore ja Realtime Database ning lülita enforcement välja. Hoia Firestore Rules ja Realtime Database Rules aktiivsena.
 - Veendu, et avalik Firebase Authenticationi registreerimine oleks välja lülitatud. Kontrolli, et Authenticationisse lisataks ainult kutsutud inimesed. Kui liikmeprofiil eemaldatakse ligipääsu lõpetamiseks, lisa ka `memberRevocations/{UID}` dokument.
 - Asenda `public/privacy.html` kõik nurksulgudes väljad (vastutav töötleja, kontakt, õiguslik alus, säilitustähtaeg ja võimalikud rahvusvahelised edastused); kinnita tekst kooli andmekaitse eest vastutava inimesega. GitHub Actions blokeerib avaldamise, kuni väljad on täidetud.
-- Kontrolli GitHub Pages'i Actions deploy'i ja Firebase Rules'i pärast muudatusi. Queue kasutab `npm run deploy` asemel GitHub Actions workflow'd.
+- Kontrolli GitHub Pages'i Actions deploy'i ja Firebase Rules'i pärast muudatusi. CueDeck kasutab `npm run deploy` asemel GitHub Actions workflow'd.
 
 ## Tehnoloogiad

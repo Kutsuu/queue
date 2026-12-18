@@ -74,10 +74,11 @@ test('Firestore Rules enforce member allow-list, scoped notes, queue validation,
   assert.equal((await getDocs(query(collection(member.db, 'events'), orderBy('startAt', 'asc')))).size, 1, 'active member should list events')
   assert.equal((await getDoc(memberRef)).exists(), true, 'member should read only their own member record')
   await assert.rejects(getDocs(collection(member.db, 'members')), error => error.code === 'permission-denied')
-  await setDoc(directoryRef, { fullName: 'Test Member', lastSeenAt: serverTimestamp() })
+  await setDoc(directoryRef, { fullName: 'Test Member', lastSeenAt: serverTimestamp(), roles: [] })
   const directory = await getDocs(collection(member.db, 'memberDirectory'))
   assert.equal(directory.size, 1, 'members should read the private-field-free team directory')
   assert.equal('email' in directory.docs[0].data(), false, 'team directory should not expose member emails')
+  await assert.rejects(updateDoc(directoryRef, { roles: ['Host'] }), error => error.code === 'permission-denied')
   await assert.rejects(updateDoc(memberRef, { color: '#2a89f5' }), error => error.code === 'permission-denied')
   await assert.rejects(updateDoc(memberRef, { color: 'blue' }), error => error.code === 'permission-denied')
   await assert.rejects(updateDoc(directoryRef, { fullName: 'Impersonated Name' }), error => error.code === 'permission-denied')
@@ -126,6 +127,11 @@ test('Firestore Rules enforce member allow-list, scoped notes, queue validation,
     title: 'Unrevisioned write', performer: '', description: '', duration: '00:01', type: 'performance', order: 1, color: '#7645ff', createdAt: serverTimestamp(),
   }), error => error.code === 'permission-denied')
   await assert.rejects(updateDoc(eventRef, { createdBy: outsider.user.uid }), error => error.code === 'permission-denied')
+  await assert.rejects(updateDoc(eventRef, {
+    archived: true, archivedAt: serverTimestamp(), archivedBy: member.user.uid,
+    updatedAt: serverTimestamp(), updatedBy: member.user.uid,
+  }), error => error.code === 'permission-denied')
+  await assert.rejects(deleteDoc(eventRef), error => error.code === 'permission-denied')
   const validItemRef = doc(member.db, 'events', eventId, 'items', `revisioned-${runId}`)
   await runTransaction(member.db, async transaction => {
     const eventSnapshot = await transaction.get(eventRef)
@@ -148,10 +154,14 @@ test('Firestore Rules enforce member allow-list, scoped notes, queue validation,
     transaction.update(eventRef, { queueRevision: eventSnapshot.data().queueRevision + 1, updatedAt: serverTimestamp(), updatedBy: member.user.uid })
   })
   assert.equal((await getDoc(validItemRef)).exists(), false, 'item deletion with a revision bump should succeed')
-  await updateDoc(eventRef, {
+  const firstTimelineCommand = {
     timeline: { status: 'paused', itemId, positionMs: 0, anchorAt: null, firstStartedAt: null, commandRevision: 1, updatedAt: serverTimestamp(), updatedBy: member.user.uid },
     updatedAt: serverTimestamp(), updatedBy: member.user.uid,
-  })
+  }
+  await assert.rejects(updateDoc(eventRef, firstTimelineCommand), error => error.code === 'permission-denied')
+  await seedDocument(`settings/roles`, { roles: ['Host'], updatedAt: new Date(now), updatedBy: member.user.uid })
+  await seedDocument(`memberDirectory/${member.user.uid}`, { fullName: 'Renamed Member', lastSeenAt: new Date(now), admin: false, roles: ['Host'] })
+  await updateDoc(eventRef, firstTimelineCommand)
   assert.equal((await getDoc(eventRef)).data().timeline.status, 'paused', 'member should write a valid timeline command')
   await updateDoc(eventRef, {
     timeline: { status: 'playing', itemId, positionMs: 0, anchorAt: serverTimestamp(), firstStartedAt: null, autoContinue: true, commandRevision: 2, updatedAt: serverTimestamp(), updatedBy: member.user.uid },

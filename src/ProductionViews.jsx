@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Activity, ArrowLeftRight, CalendarDays, Check, ChevronDown, Clock3, GripVertical,
+  Activity, Archive, ArchiveRestore, ArrowLeftRight, CalendarDays, Check, ChevronDown, Clock3, GripVertical,
   LogOut, Mail, MapPin, Maximize, Minimize, MonitorPlay, Pause, Play, Plus, Save, Search, Send, Timer,
   Crosshair, Flag, Pencil, Settings2, SkipBack, SkipForward, Trash2, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
@@ -69,7 +69,7 @@ export function AuthScreen({ configured, busy, error, notice, onLogin, onReset }
       if (await onReset(email)) setResetCooldown(60)
     } finally { setResetBusy(false) }
   }
-  if (!configured) return <main className="q-auth-screen"><section className="q-auth-card"><QueueMark/><p className="q-eyebrow">FIREBASE</p><h1>Seadista ühendus</h1><p>Lisa Firebase Web Appi seaded faili <code>.env.local</code>, seejärel käivita Queue uuesti.</p><a className="q-link" href="https://console.firebase.google.com/" target="_blank" rel="noreferrer">Ava Firebase Console</a></section></main>
+  if (!configured) return <main className="q-auth-screen"><section className="q-auth-card"><QueueMark/><p className="q-eyebrow">FIREBASE</p><h1>Seadista ühendus</h1><p>Lisa Firebase Web Appi seaded faili <code>.env.local</code>, seejärel käivita CueDeck uuesti.</p><a className="q-link" href="https://console.firebase.google.com/" target="_blank" rel="noreferrer">Ava Firebase Console</a></section></main>
   return <main className="q-auth-screen"><section className="q-auth-card"><h1>Logi sisse</h1>
     <form className="q-form" onSubmit={onLogin}>
       <label>E-post<input type="email" name="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} placeholder="nimi@kool.ee" required/></label>
@@ -86,14 +86,14 @@ export function AuthScreen({ configured, busy, error, notice, onLogin, onReset }
 export function AccessScreen({ status, error, onRetry, onSignOut }) {
   const copy = status === 'invalid-name'
     ? ['Profiili nimi puudub', 'Lisa Firestore’i liikmeprofiilile nimi. Nimi võib koosneda ühest või mitmest sõnast.']
-    : ['Queue ligipääs puudub', 'See e-posti aadress pole Queue liikmete nimekirjas. Ligipääsu haldab projekti omanik Firebase’is.']
-  return <main className="q-auth-screen"><section className="q-auth-card"><QueueMark/><p className="q-eyebrow">QUEUE ACCESS</p><h1>{copy[0]}</h1><p>{error || copy[1]}</p><div className="q-auth-actions"><button className="q-button" onClick={onRetry}>Proovi uuesti</button><button className="q-button q-button--quiet" onClick={onSignOut}><LogOut size={15}/>Logi välja</button></div></section></main>
+    : ['CueDecki ligipääs puudub', 'See e-posti aadress pole CueDecki liikmete nimekirjas. Ligipääsu haldab projekti omanik Firebase’is.']
+  return <main className="q-auth-screen"><section className="q-auth-card"><QueueMark/><p className="q-eyebrow">CUEDECK ACCESS</p><h1>{copy[0]}</h1><p>{error || copy[1]}</p><div className="q-auth-actions"><button className="q-button" onClick={onRetry}>Proovi uuesti</button><button className="q-button q-button--quiet" onClick={onSignOut}><LogOut size={15}/>Logi välja</button></div></section></main>
 }
 
 export function MemberSetupScreen({ email, busy, error, onCreate, onSignOut }) {
   const [fullName, setFullName] = useState('')
   const validName = isValidFullName(fullName)
-  return <main className="q-auth-screen"><section className="q-auth-card"><QueueMark/><p className="q-eyebrow">QUEUE PROFILE</p><h1>Lisa oma nimi</h1><p>{email ? `${email} konto on lubatud. ` : ''}Sisesta nimi, mille järgi tiim sind ära tunneb. Queue loob profiili automaatselt.</p>
+  return <main className="q-auth-screen"><section className="q-auth-card"><QueueMark/><p className="q-eyebrow">CUEDECK PROFILE</p><h1>Lisa oma nimi</h1><p>{email ? `${email} konto on lubatud. ` : ''}Sisesta nimi, mille järgi tiim sind ära tunneb. CueDeck loob profiili automaatselt.</p>
     <form className="q-form" onSubmit={event => { event.preventDefault(); if (validName) onCreate(fullName.trim()) }}>
       <label>Nimi<input autoComplete="name" maxLength={120} value={fullName} onChange={event => setFullName(event.target.value)} placeholder="Sergei Žuravljov" required/></label>
       {error && <p className="q-alert" role="alert">{error}</p>}
@@ -103,13 +103,13 @@ export function MemberSetupScreen({ email, busy, error, onCreate, onSignOut }) {
   </section></main>
 }
 
-export function AppShell({ mode, setMode, onOpenSettings, children }) {
+export function AppShell({ mode, setMode, canHost = false, onOpenSettings, children }) {
   return <div className="q-app-shell">
     <main className="q-main">
       <header className="q-topbar">
         <nav className="q-mode-nav" aria-label="Töörežiim">
           <ModeButton active={mode === 'production'} onClick={() => setMode('production')} icon={<MonitorPlay size={16}/>} label="Production"/>
-          <ViewModeMenu mode={mode} setMode={setMode}/>
+          <ViewModeMenu mode={mode} setMode={setMode} canHost={canHost}/>
         </nav>
         <div className="q-topbar-actions"><FullscreenButton/><button className={`q-settings-button ${mode === 'settings' ? 'is-active' : ''}`} onClick={onOpenSettings} aria-label="Sätted" title="Sätted"><Settings2 size={17}/><span>Sätted</span></button></div>
       </header>
@@ -122,7 +122,7 @@ function ModeButton({ active, onClick, icon, label }) {
   return <button className={`q-mode-button ${active ? 'is-active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick}>{icon}<span>{label}</span></button>
 }
 
-function ViewModeMenu({ mode, setMode }) {
+function ViewModeMenu({ mode, setMode, canHost }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef(null)
   useEffect(() => {
@@ -138,7 +138,7 @@ function ViewModeMenu({ mode, setMode }) {
   return <div className="q-view-menu" ref={rootRef}>
     <button className={`q-view-menu-trigger ${mode === 'host' || mode === 'timer' || mode === 'edit' ? 'is-active' : ''}`} type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}>{activeLabel}<ChevronDown size={14}/></button>
     {open && <div className="q-view-menu-popover" aria-label="Muud vaated">
-      <button type="button" aria-pressed={mode === 'host'} onClick={() => choose('host')}><Activity size={15}/><span>Host</span></button>
+      {canHost && <button type="button" aria-pressed={mode === 'host'} onClick={() => choose('host')}><Activity size={15}/><span>Host</span></button>}
       <button type="button" aria-pressed={mode === 'edit'} onClick={() => choose('edit')}><Pencil size={15}/><span>Edit</span></button>
       <button type="button" aria-pressed={mode === 'timer'} onClick={() => choose('timer')}><Timer size={15}/><span>Timer</span></button>
     </div>}
@@ -168,7 +168,7 @@ function FullscreenButton() {
 }
 
 function QueueMark() {
-  return <div className="q-brand"><span className="q-brand-mark">Q</span><strong>QUEUE</strong></div>
+  return <div className="q-brand"><span className="q-brand-mark">C</span><strong>CueDeck</strong></div>
 }
 
 function NotePanel({ notes, as: Panel = 'div', rowAs: Row = 'div', className = '', renderActions, footer }) {
@@ -219,13 +219,14 @@ export function ProductionView({
   const driftValue = calculateDrift(event, timeline, serverNow)
   const drift = driftValue === null ? null : formatSignedOffset(driftValue)
   const [split, setSplitState] = useState(() => readStoredNumber('queue-chat-split', 66, 35, 85))
+  const [workspaceHeight, setWorkspaceHeight] = useState(() => typeof window === 'undefined' ? 0 : window.innerHeight)
   const [resizing, setResizing] = useState(false)
   const workspaceRef = useRef(null)
   const scrollRef = useRef(null)
   const [zoom, setZoomState] = useState(() => readStoredNumber('queue-timeline-zoom', 1, .55, 6))
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  const splitLimits = getSplitLimits(workspaceRef.current?.clientHeight || window.innerHeight)
+  const splitLimits = getSplitLimits(workspaceHeight || window.innerHeight)
   const setSplit = value => {
     const next = typeof value === 'function' ? value(split) : value
     setSplitState(next)
@@ -241,9 +242,47 @@ export function ProductionView({
     : nextShows
 
   useEffect(() => {
-    const limits = getSplitLimits(workspaceRef.current?.clientHeight || window.innerHeight)
-    const clamped = Math.max(limits.min, Math.min(limits.max, split))
-    if (clamped !== split) setSplit(clamped)
+    const workspace = workspaceRef.current
+    if (!workspace) return undefined
+    let frame = 0
+    const measure = () => {
+      window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(() => {
+        const height = Math.round(workspace.getBoundingClientRect().height || window.visualViewport?.height || window.innerHeight)
+        if (height <= 0) return
+        setWorkspaceHeight(current => current === height ? current : height)
+        const limits = getSplitLimits(height)
+        setSplitState(current => {
+          const next = Math.max(limits.min, Math.min(limits.max, current))
+          if (next !== current) {
+            try { localStorage.setItem('queue-chat-split', String(next)) } catch { /* Storage is optional. */ }
+          }
+          return next
+        })
+      })
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    let orientationTimer = 0
+    const handleOrientationChange = () => {
+      measure()
+      window.clearTimeout(orientationTimer)
+      orientationTimer = window.setTimeout(measure, 220)
+    }
+    observer?.observe(workspace)
+    window.addEventListener('resize', measure, { passive: true })
+    window.addEventListener('orientationchange', handleOrientationChange, { passive: true })
+    window.screen?.orientation?.addEventListener?.('change', handleOrientationChange)
+    window.visualViewport?.addEventListener('resize', measure, { passive: true })
+    measure()
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('orientationchange', handleOrientationChange)
+      window.screen?.orientation?.removeEventListener?.('change', handleOrientationChange)
+      window.visualViewport?.removeEventListener('resize', measure)
+      window.clearTimeout(orientationTimer)
+      window.cancelAnimationFrame(frame)
+    }
   }, [])
 
   useEffect(() => {
@@ -780,11 +819,14 @@ function EventSettingsEditor({ event, onSave }) {
   </div><button className="q-button q-button--quiet" disabled={!event || !dirty || saving} onClick={async () => { setSaving(true); try { if (await onSave(value)) setDraft(value) } finally { setSaving(false) } }}><Save size={15}/>{saving ? 'Salvestan…' : 'Salvesta'}</button></section>
 }
 
-export function SettingsPage({ events, selectedEventId, member, isAdmin = false, directoryMembers, directoryError, networkOnline, bugReportBusy, logoutBusy = false, deletingEventId = '', onSelectEvent, onCreateEvent, onDeleteEvent, onLogoutOtherUsers, onSignOut, onSaveProfile, onSendBugReport }) {
+export function SettingsPage({ events, selectedEventId, member, isAdmin = false, directoryMembers, directoryError, networkOnline, bugReportBusy, logoutBusy = false, archivingEventId = '', roleCatalog = ['Host'], roleCatalogReady = false, roleCatalogError = '', roleCatalogBusy = false, roleBusyUid = '', onSelectEvent, onCreateEvent, onArchiveEvent, onSaveRoleCatalog, onSetMemberRoles, onLogoutOtherUsers, onSignOut, onSaveProfile, onSendBugReport }) {
   const [fullName, setFullName] = useState(member?.fullName || '')
   const [bugReport, setBugReport] = useState('')
   const [bugReportSent, setBugReportSent] = useState(false)
   const [savingProfile, setSavingProfile] = useState(false)
+  const [showArchive, setShowArchive] = useState(false)
+  const [roleDraft, setRoleDraft] = useState('')
+  const [savingRoleDraft, setSavingRoleDraft] = useState(false)
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     setFullName(member?.fullName || '')
@@ -795,9 +837,29 @@ export function SettingsPage({ events, selectedEventId, member, isAdmin = false,
   }, [])
   const profileChanged = fullName.trim() !== (member?.fullName || '')
   const sorted = [...events].sort((a, b) => (timestampToMillis(a.startAt) ?? getStartMillis(a) ?? 0) - (timestampToMillis(b.startAt) ?? getStartMillis(b) ?? 0))
+  const archivedCount = sorted.filter(event => event.archived === true).length
+  const visibleEvents = sorted.filter(event => isAdmin && showArchive ? event.archived === true : event.archived !== true && (isAdmin || event.deleting !== true))
   const roster = new Map(directoryMembers.map(person => [person.uid, person]))
   if (member?.uid && !roster.has(member.uid)) roster.set(member.uid, { uid: member.uid, fullName: member.fullName, admin: member.admin === true })
   const sortedMembers = [...roster.values()].sort((a, b) => String(a.fullName || '').localeCompare(String(b.fullName || ''), 'et'))
+  const submitNewRole = async event => {
+    event.preventDefault()
+    const role = roleDraft.trim()
+    if (!role || role.length > 32 || role.toLocaleLowerCase('et') === 'admin' || roleCatalog.some(existing => existing.toLocaleLowerCase('et') === role.toLocaleLowerCase('et')) || roleCatalog.length >= 20 || roleCatalogBusy) return
+    setSavingRoleDraft(true)
+    try { if (await onSaveRoleCatalog?.([...roleCatalog, role])) setRoleDraft('') }
+    finally { setSavingRoleDraft(false) }
+  }
+  const removeRole = role => {
+    const inUse = sortedMembers.some(person => Array.isArray(person.roles) && person.roles.includes(role))
+    if (inUse || roleCatalogBusy) return
+    void onSaveRoleCatalog?.(roleCatalog.filter(existing => existing !== role))
+  }
+  const toggleMemberRole = (person, role, enabled) => {
+    const currentRoles = Array.isArray(person.roles) ? person.roles : []
+    const nextRoles = enabled ? [...new Set([...currentRoles, role])] : currentRoles.filter(value => value !== role)
+    void onSetMemberRoles?.(person.uid, nextRoles)
+  }
   const submitBugReport = async event => {
     event.preventDefault()
     const description = bugReport.trim()
@@ -811,22 +873,30 @@ export function SettingsPage({ events, selectedEventId, member, isAdmin = false,
   return <section className="q-settings-page">
     <div className="q-settings-page-head"><h1>Sätted</h1></div>
     <section className="q-settings-section">
-      <header className="q-settings-section-head"><h2>Sündmused</h2>{isAdmin && <button className="q-button q-button--primary" onClick={onCreateEvent}><Plus size={16}/>Loo üritus</button>}</header>
+      <header className="q-settings-section-head">
+        <h2>{isAdmin && showArchive ? 'Arhiiv' : 'Sündmused'}</h2>
+        <div className="q-settings-section-actions">
+          {isAdmin && <button className="q-button q-button--quiet" type="button" aria-pressed={showArchive} onClick={() => setShowArchive(value => !value)}><Archive size={15}/>{showArchive ? 'Aktiivsed' : `Arhiiv (${archivedCount})`}</button>}
+          {isAdmin && !showArchive && <button className="q-button q-button--primary" onClick={onCreateEvent}><Plus size={16}/>Loo üritus</button>}
+        </div>
+      </header>
       <div className="q-workspace-list">
-        {sorted.map(event => <div key={event.id} className={`q-workspace-row ${selectedEventId === event.id ? 'is-selected' : ''}`}>
-          <button className={`q-workspace-item ${selectedEventId === event.id ? 'is-selected' : ''}`} onClick={() => onSelectEvent(event.id)}>
-            <strong>{event.title}</strong>
-            <span className="q-workspace-meta">
-              <span><CalendarDays size={14}/>{formatEventDate(event)}</span>
-              {event.venue && <span><MapPin size={14}/>{event.venue}</span>}
-              <span><Clock3 size={14}/>{formatEventStart(event)}</span>
-            </span>
-          </button>
-          {isAdmin && <button className="q-icon-button q-icon-button--danger q-event-delete" type="button" title={`Kustuta ${event.title}`} aria-label={`Kustuta ${event.title}`} disabled={Boolean(deletingEventId)} onClick={() => {
-            if (window.confirm(`Kustuta „${event.title}” koos järjekorra, märkmete ja vestlusega? Seda ei saa tagasi võtta.`)) onDeleteEvent?.(event)
-          }}>{deletingEventId === event.id ? '…' : <Trash2 size={16}/>}</button>}
+        {visibleEvents.map(event => <div key={event.id} className={`q-workspace-row ${selectedEventId === event.id ? 'is-selected' : ''} ${event.archived === true ? 'is-archived' : ''}`}>
+          {event.archived === true
+            ? <div className="q-workspace-item q-workspace-item--archived"><strong>{event.title}</strong><span className="q-workspace-archived-tag">Arhiivis</span><span className="q-workspace-meta"><span><CalendarDays size={14}/>{formatEventDate(event)}</span>{event.venue && <span><MapPin size={14}/>{event.venue}</span>}<span><Clock3 size={14}/>{formatEventStart(event)}</span></span></div>
+            : <button className={`q-workspace-item ${selectedEventId === event.id ? 'is-selected' : ''}`} onClick={() => onSelectEvent(event.id)}>
+              <strong>{event.title}</strong>
+              <span className="q-workspace-meta">
+                <span><CalendarDays size={14}/>{formatEventDate(event)}</span>
+                {event.venue && <span><MapPin size={14}/>{event.venue}</span>}
+                <span><Clock3 size={14}/>{formatEventStart(event)}</span>
+              </span>
+            </button>}
+          {isAdmin && <button className="q-icon-button q-event-archive" type="button" title={event.archived === true ? `Taasta ${event.title}` : `Arhiveeri ${event.title}`} aria-label={event.archived === true ? `Taasta ${event.title} arhiivist` : `Arhiveeri ${event.title}`} disabled={Boolean(archivingEventId)} onClick={() => {
+            if (event.archived === true || window.confirm(`Arhiveeri „${event.title}”? Kava, märkmed ja vestlus säilivad ning sündmuse saab hiljem taastada.`)) onArchiveEvent?.(event, event.archived !== true)
+          }}>{archivingEventId === event.id ? '…' : event.archived === true ? <ArchiveRestore size={16}/> : <Archive size={16}/>}</button>}
         </div>)}
-        {!events.length && <p className="q-empty">Üritusi pole.</p>}
+        {!visibleEvents.length && <p className="q-empty">{showArchive ? 'Arhiiv on tühi.' : 'Üritusi pole.'}</p>}
       </div>
     </section>
     <section className="q-settings-section">
@@ -834,13 +904,23 @@ export function SettingsPage({ events, selectedEventId, member, isAdmin = false,
       {directoryError && <p className="q-alert" role="alert">{directoryError}</p>}
       <div className="q-member-list">{sortedMembers.map(person => {
         const presence = getMemberPresence(person, now)
+        const assignedRoles = Array.isArray(person.roles) ? person.roles : []
         return <article className="q-member-row" key={person.uid}>
-          <div className="q-member-identity">
-            <strong>{person.fullName || 'Nimetu liige'}</strong>
-            {person.admin === true && <span className="q-admin-badge">Admin</span>}
+          <div className="q-member-main">
+            <div className="q-member-identity"><strong>{person.fullName || 'Nimetu liige'}</strong>{person.admin === true && <span className="q-admin-badge">Admin</span>}</div>
+            <span className={`q-member-status-dot is-${presence.state}`} aria-hidden="true"/>
+            <span className={`q-member-presence is-${presence.state}`}>{presence.label}</span>
           </div>
-          <span className={`q-member-status-dot is-${presence.state}`} aria-hidden="true"/>
-          <span className={`q-member-presence is-${presence.state}`}>{presence.label}</span>
+          {(assignedRoles.length > 0 || isAdmin) && <div className="q-member-roles">
+            {assignedRoles.map(role => <span className={`q-member-role ${role === 'Host' ? 'is-host' : ''}`} key={role}>{role}</span>)}
+            {isAdmin && <details className="q-role-assignment">
+              <summary>{assignedRoles.length ? 'Rollid' : 'Lisa roll'}</summary>
+              <div className="q-role-assignment-options">{roleCatalog.map(role => <label key={role}><input type="checkbox" checked={assignedRoles.includes(role)} disabled={!roleCatalogReady || Boolean(roleCatalogError) || !networkOnline || roleBusyUid === person.uid || roleCatalogBusy} onChange={event => toggleMemberRole(person, role, event.target.checked)}/>{role}</label>)}
+                {!roleCatalogReady && <span className="q-muted">Laen rolle…</span>}
+                {roleCatalogReady && !roleCatalog.length && <span className="q-muted">Lisa esmalt roll Admini jaotises.</span>}
+              </div>
+            </details>}
+          </div>}
         </article>
       })}{!directoryError && !sortedMembers.length && <p className="q-empty">Liikmete loendit pole veel.</p>}</div>
     </section>
@@ -856,7 +936,7 @@ export function SettingsPage({ events, selectedEventId, member, isAdmin = false,
     </section>
     <section className="q-settings-section">
       <header className="q-settings-section-head"><h2>Rakendus</h2></header>
-      <p className="q-app-version">Queue <code>v{APP_VERSION}</code></p>
+      <p className="q-app-version">CueDeck <code>v{APP_VERSION}</code></p>
     </section>
     <section className="q-settings-section">
       <header className="q-settings-section-head"><h2>Bug report</h2></header>
@@ -869,8 +949,20 @@ export function SettingsPage({ events, selectedEventId, member, isAdmin = false,
     </section>
     {isAdmin && <section className="q-settings-section q-admin-section">
       <header className="q-settings-section-head"><h2>Admin</h2></header>
+      <div className="q-role-manager">
+        <div className="q-role-manager-head"><strong>Rollid</strong><span>Host avab ajatelje juhtimise.</span></div>
+        {roleCatalogError && <p className="q-alert" role="alert">{roleCatalogError}</p>}
+        <div className="q-role-list">{roleCatalog.map(role => {
+          const inUse = sortedMembers.some(person => Array.isArray(person.roles) && person.roles.includes(role))
+          return <span className="q-role-catalog-chip" key={role}>{role}<button type="button" title={inUse ? 'Eemalda roll liikmetelt enne rolli kustutamist' : `Kustuta roll ${role}`} aria-label={`Kustuta roll ${role}`} disabled={!roleCatalogReady || Boolean(roleCatalogError) || inUse || roleCatalogBusy || savingRoleDraft} onClick={() => removeRole(role)}><X size={13}/></button></span>
+        })}</div>
+        <form className="q-role-add" onSubmit={submitNewRole}>
+          <input value={roleDraft} onChange={event => setRoleDraft(event.target.value)} maxLength={32} placeholder="Uue rolli nimi" aria-label="Uue rolli nimi"/>
+          <button className="q-button q-button--quiet" type="submit" disabled={!roleCatalogReady || Boolean(roleCatalogError) || !roleDraft.trim() || roleDraft.length > 32 || roleCatalog.length >= 20 || roleCatalogBusy || savingRoleDraft}><Plus size={15}/>{savingRoleDraft || roleCatalogBusy ? 'Salvestan…' : 'Lisa roll'}</button>
+        </form>
+      </div>
       <div className="q-admin-action">
-        <div><strong>Logi teised välja</strong><p>Logib teised kasutajad Queue’st välja. Sinu konto jääb sisse; ühenduseta seadmed rakendavad käsu järgmisel ühendusel.</p></div>
+        <div><strong>Logi teised välja</strong><p>Logib teised kasutajad CueDeckist välja. Sinu konto jääb sisse; ühenduseta seadmed rakendavad käsu järgmisel ühendusel.</p></div>
         <button className="q-button q-button--danger" type="button" disabled={!networkOnline || logoutBusy} onClick={onLogoutOtherUsers}><LogOut size={15}/>{logoutBusy ? 'Saadan käsku…' : 'Logi kõik teised välja'}</button>
       </div>
       {!networkOnline && <p className="q-alert" role="status">Käsu saatmiseks on vaja internetiühendust.</p>}
@@ -973,10 +1065,21 @@ function ChatPanel({ eventId, messages, messagesReady, directoryMembers, current
     }
   }
   return <div className="q-chat">{error && <p className="q-chat-error" role="alert">{error}</p>}<div className="q-chat-feed" ref={feedRef} aria-live="polite">
-    {messages.map(message => <article key={message.id} className={`q-chat-message ${arrivingIds.has(message.id) ? 'is-new' : ''} ${message.important === true ? 'is-important' : ''}`}>
-      <div className="q-chat-meta"><strong style={{ color: DEFAULT_MEMBER_COLOR }}>{directoryById[message.authorId]?.fullName || message.author || currentName || 'Queue'}</strong><time>{formatMessageTime(message.createdAt)}</time>{message.important === true && <span className="q-chat-important-label"><Flag size={12} aria-hidden="true"/>TÄHTIS</span>}</div>
-      <p>{message.body}</p>
-    </article>)}
+    {messages.map((message, index) => {
+      const previous = messages[index - 1]
+      const authorId = message.authorId || message.author || ''
+      const previousAuthorId = previous?.authorId || previous?.author || ''
+      const grouped = Boolean(authorId && authorId === previousAuthorId)
+      const authorName = directoryById[message.authorId]?.fullName || message.author || currentName || 'CueDeck'
+      return <article key={message.id} className={`q-chat-message ${grouped ? 'is-grouped' : ''} ${arrivingIds.has(message.id) ? 'is-new' : ''} ${message.important === true ? 'is-important' : ''}`}>
+        <div className={`q-chat-meta ${grouped ? 'is-grouped' : ''}`}>
+          {!grouped && <strong style={{ color: DEFAULT_MEMBER_COLOR }}>{authorName}</strong>}
+          <time>{formatMessageTime(message.createdAt)}</time>
+          {message.important === true && <span className="q-chat-important-label"><Flag size={12} aria-hidden="true"/>TÄHTIS</span>}
+        </div>
+        <p>{message.body}</p>
+      </article>
+    })}
     {!messages.length && <div className="q-chat-empty">Vestlust pole veel alustatud.</div>}
   </div><form className="q-chat-compose" onSubmit={submitMessage}>
     <input value={text} onChange={e => setText(e.target.value)} maxLength={1200} placeholder={sending ? 'Saadan…' : networkOnline ? 'Kirjuta sõnum…' : 'Ootan internetiühendust…'} aria-label="Sõnum" disabled={!networkOnline || sending}/>

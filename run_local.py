@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the Queue Vite development server from Python."""
+"""Start the CueDeck Vite development server from Python."""
 
 import argparse
 import os
@@ -24,14 +24,14 @@ def npm_command(*args: str) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run the Queue local development server")
+    parser = argparse.ArgumentParser(description="Run the CueDeck local development server")
     parser.add_argument("--port", type=int, default=5173, help="Server port (default: 5173)")
     parser.add_argument("--network", action="store_true", help="Allow other devices on your local network to connect")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Port must be between 1 and 65535")
     if not (ROOT / "package.json").is_file():
-        print("package.json was not found. Run this script from the Queue project folder.", file=sys.stderr)
+        print("package.json was not found. Run this script from the CueDeck project folder.", file=sys.stderr)
         return 1
 
     try:
@@ -39,7 +39,7 @@ def main() -> int:
             print("Installing locked project dependencies (npm ci)...", flush=True)
             subprocess.run(npm_command("ci"), cwd=ROOT, check=True)
         host = "0.0.0.0" if args.network else "127.0.0.1"
-        print(f"Queue is starting at http://127.0.0.1:{args.port}", flush=True)
+        print(f"CueDeck is starting at http://127.0.0.1:{args.port}", flush=True)
         if args.network:
             print("Network access is enabled for devices on your local network.", flush=True)
         print("Stop the server with Ctrl+C.", flush=True)
@@ -48,7 +48,7 @@ def main() -> int:
             cwd=ROOT,
         )
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
-        print(f"Could not start Queue: {error}", file=sys.stderr)
+        print(f"Could not start CueDeck: {error}", file=sys.stderr)
         return 1
 
     try:

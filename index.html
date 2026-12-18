@@ -5,9 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#090b0e" />
     <meta name="color-scheme" content="dark" />
-    <meta name="description" content="Queue — kooliürituse tehnilise tiimi tööruum." />
-    <link rel="icon" type="image/svg+xml" href="./queue-icon.svg" />
-    <title>Queue</title>
+    <meta name="application-name" content="CueDeck" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="CueDeck" />
+    <meta name="description" content="CueDeck — kooliürituse tehnilise tiimi tööruum." />
+    <link rel="icon" type="image/svg+xml" href="./cuedeck-icon.svg" />
+    <title>CueDeck</title>
     <style>
       .queue-boot-screen{box-sizing:border-box;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#090b0e;color:#e8edf2;font:15px/1.5 system-ui,sans-serif}
       .queue-boot-card{width:min(100%,420px);padding:24px;border:1px solid #303741;background:#11151a}
@@ -21,9 +25,9 @@
     <div id="root">
       <main class="queue-boot-screen" role="status">
         <section class="queue-boot-card">
-          <p class="queue-boot-brand">QUEUE</p>
+          <p class="queue-boot-brand">CueDeck</p>
           <h1 id="queue-boot-title">Rakendus käivitub…</h1>
-          <p id="queue-boot-message">Kui sisu ei ilmu, näitab Queue käivitustõrget siin.</p>
+          <p id="queue-boot-message">Kui sisu ei ilmu, näitab CueDeck käivitustõrget siin.</p>
         </section>
       </main>
     </div>
@@ -31,12 +35,12 @@
       (() => {
         const root = document.getElementById('root')
         let mounted = false
-        const message = 'Queue käivitamisel tekkis viga. Laadi leht uuesti. Kui viga kordub, jaga arendajaga Console’is nähtavat esimest veateadet.'
+        const message = 'CueDeck käivitamisel tekkis viga. Laadi leht uuesti. Kui viga kordub, jaga arendajaga Console’is nähtavat esimest veateadet.'
         const showError = () => {
           if (!mounted) {
             const title = document.getElementById('queue-boot-title')
             const copy = document.getElementById('queue-boot-message')
-            if (title) title.textContent = 'Queue ei saanud käivituda'
+            if (title) title.textContent = 'CueDeck ei saanud käivituda'
             if (copy) copy.textContent = message
             return
           }
